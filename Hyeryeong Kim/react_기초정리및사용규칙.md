@@ -80,6 +80,18 @@ npm i @tanstack/react-query
 
 ### 전역 상태
 
+```bash
+npm i zustand
+```
+
+### 폼 + 검증
+
+```bash
+npm i react-hook-form zod @hookform/resolvers
+```
+
+---
+
 
 # FRONTEND/src 폴더 사용 규칙 
 
@@ -311,4 +323,3 @@ pages/home/
 npm i zustand
 ```
 
-### 폼 + 검증
