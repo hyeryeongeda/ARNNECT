@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BrowserRouter, Routes, Route, useNavigate, useParams, Link } from "react-router-dom";
-import CardCarousel from "./components/CardCarousel.jsx";
+import CardCarousel from "./components/CardCarousel";
 
 const ROOM_SPACING = 1400; // 방 간격(붙어있는 박스 이동감) — 1200~1800 사이로 조절 권장
 

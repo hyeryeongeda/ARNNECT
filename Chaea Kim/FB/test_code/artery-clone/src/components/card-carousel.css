@@ -1,0 +1,191 @@
+.cc-page {
+  min-height: 100vh;
+  padding: 40px 36px 60px;
+  background: radial-gradient(circle at 50% 20%, #d9f2f1 0%, #cfe9ee 35%, #c7dbe8 100%);
+  overflow: hidden;
+  font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+}
+
+.cc-stage {
+  position: relative;
+  height: 72vh;
+  display: grid;
+  place-items: center;
+  perspective: 1200px; /* ✅ 3D 원근 핵심 */
+}
+
+.cc-track {
+  display: flex;
+  gap: 56px;
+  align-items: center;
+  will-change: transform;
+  cursor: grab;
+  user-select: none;
+  transform-style: preserve-3d;
+}
+.cc-track:active { cursor: grabbing; }
+
+.cc-card {
+  position: relative;
+  height: 520px;
+  border-radius: 44px;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.10);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transform-style: preserve-3d;
+  border: 1px solid rgba(255,255,255,0.24);
+}
+
+.cc-cardTop {
+  padding: 26px 26px 10px;
+}
+.cc-order {
+  font-size: 13px;
+  color: rgba(255,255,255,0.95);
+  letter-spacing: 0.06em;
+}
+
+.cc-cardBody {
+  padding: 10px 26px 90px;
+}
+.cc-title {
+  margin: 8px 0 10px;
+  font-size: 44px;
+  line-height: 1.05;
+  color: rgba(255,255,255,0.92);
+}
+.cc-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: rgba(255,255,255,0.82);
+  max-width: 260px;
+}
+
+/* + 버튼: 카드 우하단 고정 */
+.cc-plus {
+  position: absolute;
+  right: 26px;
+  bottom: 26px;
+  width: 66px;
+  height: 66px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.55);
+  background: rgba(255,255,255,0.12);
+  color: rgba(255,255,255,0.95);
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: transform 200ms ease, background 200ms ease;
+  transform: translateZ(20px); /* ✅ 3D 앞으로 */
+}
+.cc-plus:hover {
+  transform: translateZ(20px) scale(1.06);
+  background: rgba(255,255,255,0.18);
+}
+
+/* 3D 느낌 강화용 레이어 */
+.cc-tiltLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 30% 20%, rgba(255,255,255,0.18), transparent 45%);
+  mix-blend-mode: screen;
+}
+
+/* themes */
+.cc-theme--purple { background: rgba(195,173,228,0.40); }
+.cc-theme--mint   { background: rgba(166,222,216,0.40); }
+.cc-theme--blue   { background: rgba(160,200,235,0.38); }
+.cc-theme--pink   { background: rgba(234,178,197,0.40); }
+.cc-theme--sand   { background: rgba(232,214,170,0.32); }
+.cc-theme--rose   { background: rgba(238,170,190,0.34); }
+.cc-theme--lavender { background: rgba(190,180,245,0.34); }
+.cc-theme--teal   { background: rgba(150,220,215,0.34); }
+
+/* modal overlay */
+.cc-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(20,20,24,0.35);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  z-index: 999;
+}
+
+.cc-modal {
+  width: min(820px, 92vw);
+  min-height: 380px;
+  border-radius: 30px;
+  background: rgba(255,255,255,0.14);
+  border: 1px solid rgba(255,255,255,0.25);
+  box-shadow: 0 30px 90px rgba(0,0,0,0.20);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  padding: 28px 28px 24px;
+  color: rgba(255,255,255,0.92);
+  position: relative;
+  transform-style: preserve-3d;
+}
+
+.cc-close {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  width: 46px;
+  height: 46px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.35);
+  background: rgba(255,255,255,0.10);
+  color: rgba(255,255,255,0.95);
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.cc-modalHeader {
+  padding-left: 60px;
+  padding-right: 18px;
+}
+.cc-modalOrder {
+  display: inline-block;
+  font-size: 12px;
+  opacity: 0.9;
+  letter-spacing: 0.08em;
+  margin-bottom: 8px;
+}
+.cc-modalTitle {
+  margin: 4px 0 8px;
+  font-size: 44px;
+  line-height: 1.1;
+}
+.cc-modalSub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  opacity: 0.85;
+}
+.cc-modalBody {
+  margin-top: 18px;
+  padding-left: 60px;
+  padding-right: 18px;
+}
+.cc-modalText {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.9;
+  opacity: 0.9;
+}
+
+.cc-footerHint {
+  margin-top: 18px;
+  font-size: 12px;
+  color: rgba(255,255,255,0.85);
+  text-align: center;
+  opacity: 0.9;
+}
