@@ -1,12 +1,10 @@
-# React Scroll 기반 3D Room(전시관) 구현 개념 정리
-
-> 목표: 스크롤을 “진행도(progress)”로 변환해 **카메라 이동**과 **작품 인터랙션(다가오기/조명)**을 연결하는 전시관 UI를 구현한다.
+# React Scroll 기반 3D Room(전시관) 구현
 
 ---
 
 ## 1. 전체 구조 한눈에 보기
 
-스크롤 기반 3D 전시관 구현은 보통 아래 2개의 시스템으로 나뉜다.
+스크롤 기반 3D 전시관 구현은 2개의 시스템으로 나누어 구현했다.
 
 * **Scroll System**: 스크롤 → progress(0~1) → 애니메이션/카메라 제어
 * **3D Room System**: Room(벽/바닥/천장) + Frame(작품) + Light(핀조명) + Interaction(거리 기반 활성화)
@@ -27,7 +25,7 @@ Active Frame → forward(Z) + spotlight on
 
 ## 2. Scroll System 개념
 
-### 2.1 스크롤은 “이벤트”가 아니라 “진행도(progress)”
+### 2.1 스크롤 “진행도(progress)”
 
 * 스크롤Y(px)는 그대로 쓰기 불편해서 보통 `0~1`로 정규화한다.
 * 이 progress 값을 기반으로 **카메라, 오브젝트, 조명**을 컨트롤한다.
@@ -40,7 +38,7 @@ Active Frame → forward(Z) + spotlight on
 
 ---
 
-### 2.2 Smooth Scroll(부드러운 스크롤) 도입 이유
+### 2.2 Smooth Scroll(부드러운 스크롤)
 
 브라우저 기본 스크롤은 끊김이 있어서 “공간 이동” 느낌이 약해질 수 있다.
 
@@ -76,7 +74,7 @@ Active Frame → forward(Z) + spotlight on
 
 ### 2.4 리액트에서 추천 구조(훅 분리)
 
-스크롤 로직은 컴포넌트에 박아 넣기보다 **훅으로 분리**하는 게 유지보수에 좋다.
+스크롤 로직은 컴포넌트에 박아 넣기보다 **훅으로 분리**하는 게 유지보수에 좋다고함.
 
 * `useSmoothScroll()` : Lenis 초기화 + requestAnimationFrame 루프
 * `useScrollProgress()` : scrollY → progress 변환
@@ -143,22 +141,22 @@ Active Frame → forward(Z) + spotlight on
    * spotLight intensity 증가
 4. 지나가면 원복
 
-> 이 방식은 스크롤뿐 아니라 키보드 이동, 터치 이동에도 자연스럽게 적용 가능하다.
+> 이 방식은 스크롤뿐 아니라 키보드 이동, 터치 이동에도 자연스럽게 적용 가능하다고함.
 
 ---
 
-### 3.4 “상태(state)”보다 “연속 애니메이션 값”이 자연스럽다
+### 3.4 “상태(state)”보다 “연속 애니메이션 값”
 
-작품의 위치/조명 같은 건 React state로 순간 변경하면 튀거나 딱딱해질 수 있다.
+작품의 위치/조명 같은 건 React state로 순간 변경하면 튀거나 딱딱해질 수 있음.
 
-추천:
+따라서 주로 두가지를 사용:
 
 * R3F: `useFrame()`에서 매 프레임 `lerp`로 부드럽게 수렴
 * GSAP: `gsap.to(mesh.position, { z: ... })`로 자연스럽게 전환
 
 ---
 
-## 4. 추천 아키텍처 (전시관 컨셉에 맞는 정석)
+## 4. 아키텍처 (전시관 컨셉)
 
 ### 4.1 전체 흐름
 
@@ -171,35 +169,10 @@ Active Frame → forward(Z) + spotlight on
 
 ---
 
-## 5. 선택 가이드
 
-* **빠르게 비슷한 느낌**만 내고 싶다 → **CSS 3D Transform**
-* **실제 전시관 공간감 + 핀조명 + 작품 튀어나오기** → **React Three Fiber 추천**
 
----
 
-## 6. 내가 구현하고 싶은 전시관 UX 체크리스트
-
-* [ ] 스크롤 시 카메라가 오른쪽으로 이동
-* [ ] 가까운 작품이 자동으로 앞으로 쓱 이동(Z)
-* [ ] 활성화된 작품 핀조명이 더 켜짐
-* [ ] 지나가면 작품/조명 원복
-* [ ] 작품 클릭 → 디테일 페이지 이동
-
----
-
-## 참고 키워드
-
-* scroll → progress normalization
-* Lenis (smooth scroll)
-* GSAP ScrollTrigger (scroll timeline)
-* IntersectionObserver (enter/leave trigger)
-* React Three Fiber (Three.js in React)
-* distance-based interaction (camera ↔ object)
-
----
-
-## ✅ 핵심 코드 스니펫: Lenis + progress + 카메라 이동(R3F)
+## ✅ 코드 스니펫: Lenis + progress + 카메라 이동(R3F)
 
 ### 1) `useLenisProgress.js` (스크롤 → progress(0~1))
 
