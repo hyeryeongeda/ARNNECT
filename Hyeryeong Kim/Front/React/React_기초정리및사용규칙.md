@@ -80,6 +80,7 @@ npm i @tanstack/react-query
 
 ### 전역 상태
 
+<<<<<<<< HEAD:Hyeryeong Kim/Front/React/React_기초정리및사용규칙.md
 ```bash
 npm i zustand
 ```
@@ -92,6 +93,8 @@ npm i react-hook-form zod @hookform/resolvers
 
 ---
 
+========
+>>>>>>>> fb0abf335ab1e29c750d242dd9b25982e635402a:STUDY/Hyeryeong Kim/react_기초정리및사용규칙.md
 
 # FRONTEND/src 폴더 사용 규칙 
 
@@ -323,3 +326,7 @@ pages/home/
 npm i zustand
 ```
 
+<<<<<<<< HEAD:Hyeryeong Kim/Front/React/React_기초정리및사용규칙.md
+========
+### 폼 + 검증
+>>>>>>>> fb0abf335ab1e29c750d242dd9b25982e635402a:STUDY/Hyeryeong Kim/react_기초정리및사용규칙.md
