@@ -55,6 +55,9 @@ npm run preview
 ```bash
 npm i react-router-dom zustand
 ```
+```bash
+npm three
+```
 
 ---
 
@@ -64,28 +67,13 @@ npm i react-router-dom zustand
 FE/
   public/
   src/
+    api/
+      client.ts
+      endpoints.ts
     app/
       providers.tsx
-    router/
-      index.tsx
-      routes.tsx
-      guards.ts
-    layouts/
-      RootLayout.tsx
-      AuthLayout.tsx
-    pages/
-      home/Home.tsx
-      artistGo/ArtistGo.tsx
-      search/Search.tsx
-      feed/Feed.tsx
-      lounge/Lounge.tsx
-      profile/Profile.tsx
-      artwork/ArtworkDetail.tsx
-      auth/Login.tsx
-      auth/Signup.tsx
-      menu/Menu.tsx
-      notfound/NotFound.tsx
-    components/
+    assets/
+        components/
       menu/
         FullScreenMenu.tsx
         MenuButton.tsx
@@ -104,20 +92,52 @@ FE/
       artwork/
         CommentThread.tsx
         SimilarSection.tsx
+      main/
+        AboutSection.tsx 
+        Hero.tsx
+        HerRingLoader.tsx
+        Navbar.tsx
+        ScrollIndicator.tsx
+        ShowcaseStage.tsx
+    data/
+      artworks.js
+    hooks/
+      useReveal.js
+    layouts/
+      RootLayout.tsx
+      AuthLayout.tsx
+    mooks/
+      data/ 
+    pages/
+      home/Home.tsx
+      artistGo/ArtistGo.tsx
+      search/Search.tsx
+      feed/Feed.tsx
+      lounge/Lounge.tsx
+      profile/Profile.tsx
+      artwork/ArtworkDetail.tsx
+      auth/Login.tsx
+      auth/Signup.tsx
+      menu/Menu.tsx
+      notfound/NotFound.tsx
+    router/
+      index.tsx
+      routes.tsx
+      guards.ts
     stores/
       authStore.ts
       uiStore.ts
-    api/
-      client.ts
-      endpoints.ts
+    styles/
+      global.css
+      tokens.css
+      layout.css      
     types/
       models.ts
       auth.ts
       api.ts
-    styles/
-      global.css
-      tokens.css
-      layout.css
+    utils/
+      networkProgress.ts
+
 ```
 
 ---
