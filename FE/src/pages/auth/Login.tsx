@@ -1,12 +1,15 @@
-import { useMemo, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+// src/pages/auth/Login.tsx
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { apiLogin } from "../../api/auth";
+import type { UserRole } from "../../types/auth";
 import { useAuthStore } from "../../stores/authStore";
 import "../../styles/auth.css";
 
 export default function Login() {
   const nav = useNavigate();
-  const loc = useLocation() as any;
-  const from = useMemo(() => loc.state?.from ?? "/", [loc.state]);
+  const [sp] = useSearchParams();
+  const returnUrl = sp.get("returnUrl");
 
   const setAuth = useAuthStore((s) => s.setAuth);
 
@@ -25,38 +28,128 @@ export default function Login() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setLoading(true);
+    setError(null);
 
-    // TODO: API 붙이면 여기서 로그인 요청
-    // 지금은 mock token 발급
-    const token = `demo_${Date.now()}`;
-    login({ token, role });
+    try {
+      const res = await apiLogin({ email, password, role, remember });
+      setAuth(res, remember);
 
-    nav(from, { replace: true });
-  };
+      if (returnUrl) nav(returnUrl);
+      else nav("/");
+    } catch (err: any) {
+      setError(err?.message ?? "로그인에 실패했습니다.");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
-    <div>
-      <h2>Login</h2>
-
-      <form onSubmit={onSubmit} style={{ display: "grid", gap: 10, maxWidth: 360 }}>
-        <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="이메일" required />
-        <input value={pw} onChange={(e) => setPw(e.target.value)} placeholder="비밀번호" type="password" required />
-
-        <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <span>역할</span>
-          <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
-            <option value="general">일반 유저</option>
-            <option value="artist">예술가</option>
-          </select>
-        </label>
-
-        <button type="submit">로그인</button>
-
-        <div style={{ display: "flex", gap: 12, fontSize: 14 }}>
-          <Link to="/signup">회원가입</Link>
-          <Link to="/recover">계정복구</Link>
+    <div className="auth-page auth-login">
+      <div className="auth-login-card">
+        <div className="auth-login-head">
+          <div className="auth-login-title">로그인</div>
+          <div className="auth-login-sub">계정에 로그인하여 당신의 취향을 찾아보세요</div>
         </div>
-      </form>
+
+        <div className="auth-pill">
+          <button
+            type="button"
+            className={`auth-pill-btn ${role === "USER" ? "on" : ""}`}
+            onClick={() => setRole("USER")}
+          >
+            일반 사용자
+          </button>
+          <button
+            type="button"
+            className={`auth-pill-btn ${role === "ARTIST" ? "on" : ""}`}
+            onClick={() => setRole("ARTIST")}
+          >
+            관리자
+          </button>
+        </div>
+
+        <form onSubmit={onSubmit} className="auth-login-form">
+          <label className="auth-label">이메일</label>
+          <div className="auth-input-wrap">
+            <span className="auth-icon">✉️</span>
+            <input
+              className="auth-input"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder={role === "USER" ? "example@ssaty.com" : "artist@ssaty.com"}
+              autoComplete="email"
+            />
+          </div>
+
+          <label className="auth-label">비밀번호</label>
+          <div className="auth-input-wrap">
+            <span className="auth-icon">🔒</span>
+            <input
+              className="auth-input"
+              type={showPw ? "text" : "password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="비밀번호를 입력하세요"
+              autoComplete="current-password"
+            />
+            <button
+              type="button"
+              className="auth-eye"
+              onClick={() => setShowPw((v) => !v)}
+              aria-label="비밀번호 보기"
+            >
+              👁️
+            </button>
+          </div>
+
+          {role === "ARTIST" ? (
+            <div className="auth-info">
+              예술인 계정으로 로그인하시면 예술 전시 및 홍보 위주의 관리를 할 수 있습니다.
+            </div>
+          ) : null}
+
+          <div className="auth-row">
+            <label className="auth-check">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+              />
+              로그인 상태 유지
+            </label>
+
+            <button type="button" className="auth-link-btn" onClick={() => alert("비밀번호 찾기(추후)")} >
+              비밀번호 찾기
+            </button>
+          </div>
+
+          {error ? <div className="auth-error">{error}</div> : null}
+
+          <button className="auth-cta" type="submit" disabled={loading}>
+            {loading ? "로그인 중..." : ctaText}
+          </button>
+
+          {role === "ARTIST" ? (
+            <div className="auth-artist-contact">예술인 계정 문의: <span className="accent">artist@ssaty.com</span></div>
+          ) : null}
+
+          <div className="auth-divider">
+            <span />
+            <div>또는</div>
+            <span />
+          </div>
+
+          <div className="auth-bottom">
+            계정이 없으신가요? <Link className="accent" to="/signup">회원가입</Link>
+          </div>
+
+          <div className="auth-support">
+            <div>고객지원: support@ssaty.com</div>
+            <div>평일 09:00 - 18:00</div>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }
