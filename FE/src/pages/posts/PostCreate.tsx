@@ -2,21 +2,26 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import "./postCreate.css";
 
-type Mode = "ARTIST" | "USER";
+import { useAuthStore } from "../../features/auth/store";
+import { createLocalPost } from "../../features/posts/local";
 
-type Props = {
-  mode: Mode;
-};
+type Mode = "ARTIST" | "USER";
+type Props = { mode: Mode };
 
 export default function PostCreate({ mode }: Props) {
   const navigate = useNavigate();
   const isArtist = useMemo(() => mode === "ARTIST", [mode]);
 
-  // 공통
+  const authUser = useAuthStore((s) => s.user);
+  const appRole = useAuthStore((s) => s.role);
+
+  const [loading, setLoading] = useState(false);
+
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>("");
   const [tags, setTags] = useState<string>("");
 
-  // ARTIST(작품)
+  // ARTIST
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [field, setField] = useState("");
@@ -24,168 +29,204 @@ export default function PostCreate({ mode }: Props) {
   const [year, setYear] = useState("");
   const [size, setSize] = useState("");
 
-  // USER(감상평)
+  // USER
   const [reviewTitle, setReviewTitle] = useState("");
   const [reviewText, setReviewText] = useState("");
-  const [artworkIdOrUuid, setArtworkIdOrUuid] = useState(""); // optional
+  const [artworkId, setArtworkId] = useState("");
 
-  const parsedTags = useMemo(() => {
-    return tags
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
-  }, [tags]);
+  const parsedTags = useMemo(
+    () => tags.split(",").map((t) => t.trim()).filter(Boolean),
+    [tags],
+  );
+
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setImageFile(file);
+      setPreviewUrl(URL.createObjectURL(file));
+    }
+  };
 
   const validate = () => {
-    if (!imageFile) return "이미지를 선택해줘.";
+    if (!authUser?.memberUuid) return "로그인 후 이용해주세요.";
+    if (!imageFile) return "이미지를 선택해주세요.";
 
     if (isArtist) {
-      if (!title.trim()) return "작품 제목을 입력해줘.";
-      if (!field.trim()) return "분야(field)를 입력해줘.";
-      if (!genre.trim()) return "장르(genre)를 입력해줘.";
+      if (!title.trim()) return "작품 제목을 입력해주세요.";
+      if (!field.trim()) return "분야(field)를 입력해주세요.";
+      if (!genre.trim()) return "장르(genre)를 입력해주세요.";
+      if (!year.trim() || isNaN(Number(year))) return "제작년도는 숫자여야 합니다.";
       return null;
     }
 
-    // USER
-    if (!reviewTitle.trim()) return "감상평 제목을 입력해줘.";
-    if (!reviewText.trim()) return "감상평 내용을 입력해줘.";
+    if (!reviewTitle.trim()) return "제목을 입력해주세요.";
+    if (!reviewText.trim()) return "내용을 입력해주세요.";
+    if (!artworkId.trim() || isNaN(Number(artworkId))) return "작품 ID는 숫자여야 합니다.";
     return null;
   };
 
   const onSubmit = async () => {
     const err = validate();
-    if (err) {
-      alert(err);
-      return;
+    if (err) return alert(err);
+
+    setLoading(true);
+    try {
+      const authorId = authUser!.memberUuid;
+      const authorName = authUser!.name;
+
+      if (isArtist) {
+        await createLocalPost({
+          mode: "ARTIST",
+          authorId,
+          authorName,
+          title: title.trim(),
+          content: [
+            description?.trim(),
+            `field: ${field.trim()}`,
+            `genre: ${genre.trim()}`,
+            `year: ${year.trim()}`,
+            size ? `size: ${size.trim()}` : "",
+          ].filter(Boolean).join("\n"),
+          imageFile,
+          tags: parsedTags,
+        });
+      } else {
+        await createLocalPost({
+          mode: "USER",
+          authorId,
+          authorName,
+          title: reviewTitle.trim(),
+          content: reviewText.trim(),
+          imageFile,
+          tags: parsedTags,
+          artworkId: Number(artworkId),
+        });
+      }
+
+      alert("등록되었습니다. (로컬 저장)");
+      navigate(-1);
+    } catch (e) {
+      console.error(e);
+      alert("등록 중 오류가 발생했습니다.");
+    } finally {
+      setLoading(false);
     }
-
-    // ✅ 백엔드 붙기 전: formData 구성까지만 해두고 TODO로 남김
-    const fd = new FormData();
-    fd.append("image", imageFile!);
-
-    if (isArtist) {
-      fd.append("title", title.trim());
-      fd.append("description", description.trim());
-      fd.append("field", field.trim());
-      fd.append("genre", genre.trim());
-      parsedTags.forEach((t) => fd.append("tags", t));
-      if (year.trim()) fd.append("year", year.trim());
-      if (size.trim()) fd.append("size", size.trim());
-
-      console.log("[ARTWORK CREATE] FormData ready", Object.fromEntries(fd.entries()));
-      alert("TODO: 작품 등록 API 연결 (POST /api/v1/artworks)");
-    } else {
-      fd.append("title", reviewTitle.trim());
-      fd.append("text", reviewText.trim());
-      parsedTags.forEach((t) => fd.append("tags", t));
-      if (artworkIdOrUuid.trim()) fd.append("artworkUuid", artworkIdOrUuid.trim());
-
-      console.log("[REVIEW CREATE] FormData ready", Object.fromEntries(fd.entries()));
-      alert("TODO: 감상평 등록 API 연결 (POST /api/v1/reviews)");
-    }
-
-    // 임시: 성공 가정 후 돌아가기
-    navigate(-1);
   };
 
   return (
-    <div className="postCreate">
-      <div className="postCreateTop">
-        <button className="postCreateBack" onClick={() => navigate(-1)}>
-          ←
-        </button>
-        <div className="postCreateTitle">
-          {isArtist ? "작품 등록" : "감상평 작성"}
-        </div>
-        <button className="postCreateSubmit" onClick={onSubmit}>
-          등록
-        </button>
-      </div>
+    <div className={`post-create-page ${isArtist ? "theme-artist" : "theme-user"}`}>
+      <div className="pc-container">
+        <header className="pc-header">
+          <h1 className="pc-title">{isArtist ? "New Artwork" : "New Review"}</h1>
+          <button className="pc-close-btn" onClick={() => navigate(-1)} type="button">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </header>
 
-      <div className="postCreateBody">
-        <label className="pcLabel">이미지</label>
-        <input
-          className="pcInput"
-          type="file"
-          accept="image/*"
-          onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
-        />
-
-        {isArtist ? (
-          <>
-            <label className="pcLabel">작품 제목</label>
-            <input className="pcInput" value={title} onChange={(e) => setTitle(e.target.value)} />
-
-            <label className="pcLabel">작품 설명</label>
-            <textarea
-              className="pcTextarea"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={5}
-            />
-
-            <div className="pcGrid2">
-              <div>
-                <label className="pcLabel">분야(field)</label>
-                <input className="pcInput" value={field} onChange={(e) => setField(e.target.value)} />
-              </div>
-              <div>
-                <label className="pcLabel">장르(genre)</label>
-                <input className="pcInput" value={genre} onChange={(e) => setGenre(e.target.value)} />
-              </div>
-            </div>
-
-            <div className="pcGrid2">
-              <div>
-                <label className="pcLabel">제작년도(선택)</label>
-                <input className="pcInput" value={year} onChange={(e) => setYear(e.target.value)} />
-              </div>
-              <div>
-                <label className="pcLabel">사이즈(선택)</label>
-                <input className="pcInput" value={size} onChange={(e) => setSize(e.target.value)} />
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <label className="pcLabel">감상평 제목</label>
-            <input className="pcInput" value={reviewTitle} onChange={(e) => setReviewTitle(e.target.value)} />
-
-            <label className="pcLabel">감상평 내용</label>
-            <textarea
-              className="pcTextarea"
-              value={reviewText}
-              onChange={(e) => setReviewText(e.target.value)}
-              rows={8}
-            />
-
-            <label className="pcLabel">작품 ID/UUID (선택)</label>
-            <input
-              className="pcInput"
-              value={artworkIdOrUuid}
-              onChange={(e) => setArtworkIdOrUuid(e.target.value)}
-              placeholder="연결할 작품이 있으면 입력"
-            />
-          </>
-        )}
-
-        <label className="pcLabel">태그 (쉼표로 구분)</label>
-        <input
-          className="pcInput"
-          value={tags}
-          onChange={(e) => setTags(e.target.value)}
-          placeholder="예: 현대미술, 추상, 전시"
-        />
-
-        {parsedTags.length > 0 && (
-          <div className="pcTagRow">
-            {parsedTags.map((t) => (
-              <span key={t} className="pcTag">
-                #{t}
-              </span>
-            ))}
+        <div className="pc-content">
+          <div className="pc-upload-section">
+            <label className="pc-upload-box">
+              <input type="file" accept="image/*" onChange={handleImageChange} hidden />
+              {previewUrl ? (
+                <img src={previewUrl} alt="Preview" className="pc-preview-img" />
+              ) : (
+                <div className="pc-upload-placeholder">
+                  <span className="plus-icon">+</span>
+                  <span>Upload Image</span>
+                </div>
+              )}
+            </label>
           </div>
-        )}
+
+          <div className="pc-form-section">
+            {isArtist ? (
+              <>
+                <div className="pc-input-group">
+                  <label className="pc-label">
+                    Title <span className="req">*</span>
+                  </label>
+                  <input className="pc-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Untitled" />
+                </div>
+
+                <div className="pc-row-2">
+                  <div className="pc-input-group">
+                    <label className="pc-label">
+                      Field <span className="req">*</span>
+                    </label>
+                    <input className="pc-input" value={field} onChange={(e) => setField(e.target.value)} placeholder="Ex: Painting" />
+                  </div>
+                  <div className="pc-input-group">
+                    <label className="pc-label">
+                      Genre <span className="req">*</span>
+                    </label>
+                    <input className="pc-input" value={genre} onChange={(e) => setGenre(e.target.value)} placeholder="Ex: Abstract" />
+                  </div>
+                </div>
+
+                <div className="pc-row-2">
+                  <div className="pc-input-group">
+                    <label className="pc-label">
+                      Year <span className="req">*</span>
+                    </label>
+                    <input className="pc-input" value={year} onChange={(e) => setYear(e.target.value)} placeholder="2024" type="number" />
+                  </div>
+                  <div className="pc-input-group">
+                    <label className="pc-label">Size</label>
+                    <input className="pc-input" value={size} onChange={(e) => setSize(e.target.value)} placeholder="100x100cm" />
+                  </div>
+                </div>
+
+                <div className="pc-input-group">
+                  <label className="pc-label">Description</label>
+                  <textarea className="pc-textarea" value={description} onChange={(e) => setDescription(e.target.value)} rows={5} placeholder="Tell us about your artwork..." />
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="pc-input-group">
+                  <label className="pc-label">
+                    Title <span className="req">*</span>
+                  </label>
+                  <input className="pc-input" value={reviewTitle} onChange={(e) => setReviewTitle(e.target.value)} placeholder="Title of your review" />
+                </div>
+
+                <div className="pc-input-group">
+                  <label className="pc-label">
+                    Artwork ID <span className="req">*</span>
+                  </label>
+                  <input className="pc-input" value={artworkId} onChange={(e) => setArtworkId(e.target.value)} placeholder="Target Artwork ID" type="number" />
+                </div>
+
+                <div className="pc-input-group">
+                  <label className="pc-label">
+                    Content <span className="req">*</span>
+                  </label>
+                  <textarea className="pc-textarea" value={reviewText} onChange={(e) => setReviewText(e.target.value)} rows={8} placeholder="Share your thoughts..." />
+                </div>
+              </>
+            )}
+
+            <div className="pc-input-group">
+              <label className="pc-label">Tags</label>
+              <input className="pc-input" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="art, exhibition, mood (comma separated)" />
+              {parsedTags.length > 0 && (
+                <div className="pc-tags-preview">
+                  {parsedTags.map((t) => (
+                    <span key={t}>#{t}</span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="pc-footer">
+          <button className="pc-submit-btn" onClick={onSubmit} disabled={loading} type="button">
+            {loading ? "Uploading..." : "Publish Post"}
+          </button>
+        </div>
       </div>
     </div>
   );

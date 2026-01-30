@@ -1,15 +1,21 @@
 // FE/src/pages/feed/Feed.tsx
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { FeedCard, type ViewMode } from "../../components/feed/FeedCard";
+import { useAuthStore } from "../../features/auth/store";
+import {
+  createPost,
+  listPosts,
+  seedMyPosts,
+  setMe,
+  type PostRole,
+} from "../../features/feed/mockData";
 import "./feed.css";
 
-/**
- * 라우팅 경로는 프로젝트에 맞게 수정하세요.
- */
 const DETAIL_PATH = (id: string) => `/artworks/${id}`;
 const PROFILE_PATH = (authorId: string) => `/profile/${authorId}`;
 
-type FeedRole = "ARTIST" | "USER";
+export type FeedRole = "ARTIST" | "USER";
 
 type FeedItem = {
   id: string;
@@ -18,11 +24,8 @@ type FeedItem = {
   excerpt?: string;
   authorName: string;
   authorId: string;
-  createdAt: string; // ISO
-  imageUrl?: string | null;
-  category?: string;
-
-  // 있으면 UI에 붙여도 됨(원하면 제거 가능)
+  createdAt: string;
+  imageUrl?: string;
   likes?: number;
   views?: number;
 };
@@ -37,108 +40,132 @@ const FILTERS: Array<{ key: FeedFilterKey; label: string }> = [
 
 const PAGE_SIZE = 12;
 
-/** ✅ public/art 폴더 이미지 풀 */
+// ✅ FE/public/art/a1.jpg ... a12.jpg
 const ART_IMAGES = Array.from({ length: 12 }).map((_, i) => `/art/a${i + 1}.jpg`);
 
-function formatDate(iso: string) {
-  const d = new Date(iso);
-  return d.toLocaleDateString("ko-KR", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+function pickExcerpt(content?: string, max = 120) {
+  if (!content) return undefined;
+  const s = content.replace(/\s+/g, " ").trim();
+  if (!s) return undefined;
+  return s.length > max ? `${s.slice(0, max)}…` : s;
 }
 
-function roleLabel(role: FeedRole) {
-  return role === "ARTIST" ? "ARTIST" : "USER";
-}
+// ✅ 최초 1회: 기본 더미(공용) 생성
+const BASE_SEED_KEY = "comet_mock_posts_seeded_v1";
+function ensureBaseSeedOnce() {
+  if (localStorage.getItem(BASE_SEED_KEY) === "1") return;
 
-function stop(e: React.SyntheticEvent) {
-  e.preventDefault();
-  e.stopPropagation();
-}
-
-function BadgeIcon({ role }: { role: FeedRole }) {
-  if (role === "ARTIST") {
-    return (
-      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M12 2l2.9 6.6 7.1.6-5.4 4.6 1.7 6.9L12 17.8 5.7 20.7l1.7-6.9L2 9.2l7.1-.6L12 2z" />
-      </svg>
-    );
+  const existing = listPosts();
+  if (existing.length > 0) {
+    localStorage.setItem(BASE_SEED_KEY, "1");
+    return;
   }
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 2a10 10 0 100 20 10 10 0 000-20z" />
-    </svg>
-  );
-}
 
-/** ✅ 더미 피드 자동 생성 (이미지 10~12장 반복 사용) */
-function buildMockFeeds(total = 48): FeedItem[] {
   const artistNames = ["A. KIM", "S. LEE", "J. PARK", "H. CHOI"];
   const userNames = ["U. PARK", "U. CHOI", "U. KANG", "U. HAN"];
-  const cats = ["Painting", "Photo", "Craft", "Design", "Essay", "Collection"];
 
-  return Array.from({ length: total }).map((_, idx) => {
-    const role: FeedRole = idx % 2 === 0 ? "ARTIST" : "USER";
-    const isTextOnly = idx % 6 === 0; // 6개 중 1개는 텍스트-only
-
+  for (let i = 0; i < 24; i++) {
+    const role: PostRole = i % 2 === 0 ? "ARTIST" : "USER";
     const authorName =
       role === "ARTIST"
-        ? artistNames[idx % artistNames.length]
-        : userNames[idx % userNames.length];
-
+        ? artistNames[i % artistNames.length]
+        : userNames[i % userNames.length];
     const authorId =
-      role === "ARTIST" ? `artist-${(idx % 6) + 1}` : `user-${(idx % 10) + 1}`;
+      role === "ARTIST" ? `artist-${(i % 6) + 1}` : `user-${(i % 10) + 1}`;
 
-    const imageUrl = isTextOnly ? null : ART_IMAGES[idx % ART_IMAGES.length];
-
-    // 최근 날짜로 분산
-    const createdAt = new Date(Date.now() - idx * 6 * 60 * 60 * 1000).toISOString();
-
-    return {
-      id: String(idx + 1),
-      role,
-      title: role === "ARTIST" ? `Artwork #${idx + 1}` : `User Log #${idx + 1}`,
-      excerpt:
-        role === "USER"
-          ? "유저 기록/리뷰 더미 텍스트입니다."
-          : "작품 소개 더미 텍스트입니다.",
-      authorName,
+    createPost({
       authorId,
-      createdAt,
-      imageUrl,
-      category: cats[idx % cats.length],
-      likes: Math.floor(Math.random() * 500),
-      views: 100 + Math.floor(Math.random() * 9000),
-    };
-  });
+      authorName,
+      role,
+      title: role === "ARTIST" ? `Untitled No.${i + 1}` : `Exhibition Review #${i + 1}`,
+      content: role === "ARTIST" ? "작품 업로드 목업 포스트입니다." : "감상평 목업 포스트입니다.",
+      imageUrls: [ART_IMAGES[i % ART_IMAGES.length]],
+      tags: ["mock"],
+      meta: { seeded: true },
+    });
+  }
+
+  localStorage.setItem(BASE_SEED_KEY, "1");
+}
+
+// ✅ 로그인 유저별 1회: 내 글 더미 생성
+const MY_SEED_PREFIX = "comet_mock_my_posts_seeded_v1";
+function ensureMySeedOnce(me: { id: string; name: string; role: PostRole }, count = 6) {
+  const key = `${MY_SEED_PREFIX}.${me.id}`;
+  if (localStorage.getItem(key) === "1") return;
+
+  setMe(me);
+  seedMyPosts(count);
+
+  localStorage.setItem(key, "1");
+}
+
+function mapPostsToFeeds(): FeedItem[] {
+  return listPosts()
+    .map((p): FeedItem => ({
+      id: p.id,
+      role: p.role, // "ARTIST" | "USER"
+      title: p.title,
+      excerpt: pickExcerpt(p.content),
+      authorName: p.authorName,
+      authorId: p.authorId,
+      createdAt: p.createdAt,
+      imageUrl: p.imageUrls?.[0],
+      likes: p.likes,
+      views: p.views,
+    }))
+    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
 }
 
 export default function Feed() {
   const navigate = useNavigate();
+  const location = useLocation();
 
-  /** ✅ 기존처럼 컴포넌트 내부에서 바로 더미 사용 */
-  const [feeds] = useState<FeedItem[]>(() => buildMockFeeds(60));
+  const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
+  const appRole = useAuthStore((s) => s.role); // "general" | "artist" | null
+  const user = useAuthStore((s) => s.user); // { memberUuid, name } | null
 
   const [filter, setFilter] = useState<FeedFilterKey>("ALL");
+  const [viewMode, setViewMode] = useState<ViewMode>("GRID");
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const observerRef = useRef<IntersectionObserver | null>(null);
 
-  const filteredFeeds = useMemo(() => {
-    if (filter === "ALL") return feeds;
-    if (filter === "ARTIST") return feeds.filter((f) => f.role === "ARTIST");
-    return feeds.filter((f) => f.role === "USER");
-  }, [feeds, filter]);
+  // ✅ seed는 멱등(키로 1회만)이라 렌더 중 호출해도 중복 생성 안 됨
+  ensureBaseSeedOnce();
 
-  const visibleFeeds = useMemo(() => filteredFeeds.slice(0, visibleCount), [filteredFeeds, visibleCount]);
+  const me =
+    isLoggedIn && user
+      ? ({
+          id: user.memberUuid,
+          name: user.name,
+          role: appRole === "artist" ? "ARTIST" : "USER",
+        } as const)
+      : null;
+
+  if (me) ensureMySeedOnce(me, 6);
+
+  // ✅ PostCreate 갔다가 돌아오면 보통 Feed가 리마운트/리렌더 됨.
+  //    혹시 같은 화면 유지되는 케이스 대비로 location.key를 참조해서 리스트 다시 읽음.
+  //    (useMemo 없이 그냥 계산)
+  void location.key;
+  const feeds = mapPostsToFeeds();
+
+  const filteredFeeds =
+    filter === "ALL"
+      ? feeds
+      : filter === "ARTIST"
+        ? feeds.filter((f) => f.role === "ARTIST")
+        : feeds.filter((f) => f.role === "USER");
+
+  const visibleFeeds = filteredFeeds.slice(0, visibleCount);
   const hasMore = visibleCount < filteredFeeds.length;
 
   const applyFilter = (next: FeedFilterKey) => {
     setFilter(next);
     setVisibleCount(PAGE_SIZE);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   useEffect(() => {
@@ -146,16 +173,13 @@ export default function Feed() {
     if (!el) return;
 
     observerRef.current?.disconnect();
-
     observerRef.current = new IntersectionObserver(
       (entries) => {
-        const [entry] = entries;
-        if (!entry?.isIntersecting) return;
-        if (!hasMore) return;
-
-        setVisibleCount((prev) => prev + PAGE_SIZE);
+        if (entries[0]?.isIntersecting && hasMore) {
+          setVisibleCount((prev) => prev + PAGE_SIZE);
+        }
       },
-      { root: null, rootMargin: "600px 0px", threshold: 0.01 }
+      { threshold: 0.1 },
     );
 
     observerRef.current.observe(el);
@@ -165,118 +189,78 @@ export default function Feed() {
   const goDetail = (id: string) => navigate(DETAIL_PATH(id));
   const goProfile = (authorId: string) => navigate(PROFILE_PATH(authorId));
 
-  const onCardKeyDown = (e: React.KeyboardEvent, id: string) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      goDetail(id);
-    }
-  };
-
   return (
-    <div className="feed">
+    <div className="feedPage">
       <header className="feedHeader">
-        <div className="feedLeft">
-          <nav className="feedNav" aria-label="feed filter">
-            {FILTERS.map((f) => {
-              const active = f.key === filter;
+        <h1 className="feedMainTitle">
+          <span className="italic-serif">(Art)</span> Gallery
+        </h1>
 
-              return (
-                <button
-                  key={f.key}
-                  type="button"
-                  className="feedNavItem"
-                  onClick={() => applyFilter(f.key)}
-                  aria-current={active ? "page" : undefined}
-                  style={active ? { opacity: 1, fontWeight: 700 } : { opacity: 0.7, fontWeight: 400 }}
-                >
-                  {f.label}
-                </button>
-              );
-            })}
+        <p className="feedDesc">
+          We invite you to immerse yourself in the essence of culture.
+          <br />
+          Through artistic expression, master artisans bring to life stories of resilience and beauty.
+        </p>
+
+        <div className="feedControls">
+          <div className="togglePill">
+            <button
+              type="button"
+              className={`pillBtn ${viewMode === "LIST" ? "active" : ""}`}
+              onClick={() => setViewMode("LIST")}
+            >
+              List
+            </button>
+            <button
+              type="button"
+              className={`pillBtn ${viewMode === "GRID" ? "active" : ""}`}
+              onClick={() => setViewMode("GRID")}
+            >
+              Grid
+            </button>
+          </div>
+
+          <nav className="filterNav">
+            {FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                className={`filterBtn ${f.key === filter ? "active" : ""}`}
+                onClick={() => applyFilter(f.key)}
+              >
+                {f.label}
+              </button>
+            ))}
           </nav>
         </div>
-
-        <h1 className="feedTitle">FEED</h1>
-
-        <div />
       </header>
 
-      <section className="feedGrid" aria-label="feed grid">
-        {visibleFeeds.map((item) => {
-          const hasImage = Boolean(item.imageUrl);
+      <section className={`feedContainer ${viewMode === "LIST" ? "mode-list" : "mode-grid"}`}>
+        {visibleFeeds.map((item) => (
+          <FeedCard
+            key={item.id}
+            feed={item}
+            viewMode={viewMode}
+            onClick={() => goDetail(item.id)}
+            onAuthorClick={(e) => {
+              e?.stopPropagation?.();
+              goProfile(item.authorId);
+            }}
+          />
+        ))}
 
-          return (
-            <article
-              key={item.id}
-              className={`feedCard ${hasImage ? "" : "feedCardTextOnly"}`.trim()}
-              role="button"
-              tabIndex={0}
-              aria-label={`Open feed: ${item.title}`}
-              onClick={() => goDetail(item.id)}
-              onKeyDown={(e) => onCardKeyDown(e, item.id)}
-            >
-              <div className="feedImgWrap">
-                {/* Badge */}
-                <div
-                  className={`feedBadge ${item.role === "ARTIST" ? "artist" : "user"}`}
-                  aria-label={roleLabel(item.role)}
-                  title={roleLabel(item.role)}
-                >
-                  <BadgeIcon role={item.role} />
-                </div>
-
-                {/* Image or Text-only */}
-                {hasImage ? (
-                  <img className="feedImg" src={item.imageUrl as string} alt={item.title} loading="lazy" />
-                ) : (
-                  <div className="feedTextOnly">
-                    <div className="feedTextOnlyTop" />
-                    <div className="feedTextOnlyBody">
-                      <div className="feedTextClamp">{item.title}</div>
-                      {item.excerpt ? <div className="feedTextClamp">{item.excerpt}</div> : null}
-                    </div>
-                  </div>
-                )}
-
-                {/* Hover Overlay */}
-                <div className="feedOverlay">
-                  <div className="feedOverlayText">
-                    <div className="feedOverlayTitle feedTextClamp">{item.title}</div>
-
-                    <div className="feedOverlayMeta">
-                      {item.category ? `${item.category} • ` : ""}
-                      {formatDate(item.createdAt)}
-                      {typeof item.views === "number" ? ` • 👁 ${item.views}` : ""}
-                      {typeof item.likes === "number" ? ` • ♥ ${item.likes}` : ""}
-                    </div>
-
-                    <button
-                      type="button"
-                      className="feedAuthor"
-                      onClick={(e) => {
-                        stop(e);
-                        goProfile(item.authorId);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") stop(e);
-                      }}
-                      aria-label={`Open profile: ${item.authorName}`}
-                    >
-                      {item.authorName}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </article>
-          );
-        })}
+        {visibleFeeds.length === 0 && (
+          <div style={{ padding: 24, opacity: 0.8 }}>아직 표시할 피드가 없습니다.</div>
+        )}
       </section>
 
-      <div ref={sentinelRef} className="feedSentinel" />
+      <div ref={sentinelRef} className="loadingTrigger" />
 
-      <div className="feedLoading" aria-live="polite">
-        {hasMore ? "LOADING MORE..." : "END"}
-      </div>
+      {hasMore && (
+        <div className="loadingText">
+          <span>LOADING MORE</span>
+        </div>
+      )}
     </div>
   );
 }

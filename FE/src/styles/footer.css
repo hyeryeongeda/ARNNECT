@@ -1,0 +1,95 @@
+/* ==========================================================================
+   FOOTER (Minimalist Dark Theme)
+========================================================================== */
+
+.footer {
+  /* 메인 페이지 배경(#050505)과 동일하게 하여 경계선을 없앰 */
+  background-color: #050505;
+  
+  /* 아주 얇고 투명한 상단 라인으로 은은하게 구분 */
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  
+  padding: 80px 20px 60px; /* 여백을 넉넉하게 주어 답답하지 않게 */
+  width: 100%;
+  box-sizing: border-box;
+  font-family: 'Pretendard', sans-serif;
+  
+  /* 맨 아래에 위치하도록 z-index 관리 (필요 시) */
+  position: relative;
+  z-index: 10;
+}
+
+.footer-content {
+  max-width: 1200px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 32px;
+}
+
+/* --- Links --- */
+.footer-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 40px; /* 링크 간 간격 */
+}
+
+.footer-link {
+  font-size: 0.8rem;
+  /* 대문자로 변경하여 더 정돈된 느낌 */
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  
+  /* 기본 색상은 어둡게 눌러줌 */
+  color: rgba(255, 255, 255, 0.4);
+  
+  text-decoration: none;
+  font-weight: 400;
+  transition: all 0.3s ease;
+  position: relative;
+}
+
+/* 호버 시 하이라이트 */
+.footer-link:hover {
+  color: #fff;
+}
+
+/* 개인정보처리방침 강조 (선택사항) */
+.footer-link.policy {
+  color: rgba(255, 255, 255, 0.7);
+  font-weight: 600;
+}
+.footer-link.policy:hover {
+  color: #fff;
+}
+
+/* --- Copyright --- */
+.footer-copyright {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.25); /* 아주 연하게 */
+  margin: 0;
+  letter-spacing: 0.05em;
+}
+
+/* 브랜드명만 우아한 폰트로 포인트 */
+.footer-brand-text {
+  font-family: 'Playfair Display', serif;
+  font-weight: 400;
+  font-style: italic;
+  color: rgba(255, 255, 255, 0.5);
+  margin: 0 4px;
+}
+
+/* --- Responsive --- */
+@media (max-width: 768px) {
+  .footer {
+    padding: 60px 20px 40px;
+  }
+  
+  .footer-links {
+    flex-direction: column; /* 모바일에서는 세로 정렬 */
+    gap: 20px;
+  }
+}

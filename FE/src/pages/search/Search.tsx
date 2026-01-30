@@ -1,8 +1,8 @@
 // FE/src/pages/search/Search.tsx
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { useAuthStore } from "../../stores/authStore";
-import { artworks as rawArtworks } from "../../data/artworks";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { useAuthStore } from "../../features/auth/store";
+import { artworks as rawArtworks } from "../../features/artwork/data";
 import "./search.css";
 
 import gsap from "gsap";
@@ -11,106 +11,283 @@ import Lenis from "@studio-freight/lenis";
 
 gsap.registerPlugin(ScrollTrigger);
 
+// --- Constants & Types ---
+const ITEMS_PER_PAGE = 10;
+const TABS: Tab[] = ["artist", "artwork", "tag", "user"];
+const DETAIL_PATH = (id: string) => `/artworks/${id}`;
+
 type Tab = "artist" | "artwork" | "tag" | "user";
 type Sort = "latest" | "oldest" | "views";
 
 type Artwork = {
   id: string;
   src: string;
-
-  // 확장 필드(있으면 사용, 없으면 fallback)
   title?: string;
   artist?: string;
   thumbnail?: string;
   likes?: number;
   views?: number;
-  createdAt?: string; // ISO
+  createdAt?: string;
+  tags?: string[];
+  uploader?: string;
+};
+
+type GalleryItem = {
+  key: string;
+  href: string;
+  thumb: string;
+  title: string;
+  metaLeft: string;
+  metaRight: string;
+  dateIso?: string;
+};
+
+type Agg = {
+  name: string;
+  count: number;
+  totalViews: number;
+  totalLikes: number;
+  latestAtMs: number | null;
+  oldestAtMs: number | null;
+  latestIso?: string;
+  oldestIso?: string;
+  thumb: string;
 };
 
 const artworks = rawArtworks as unknown as Artwork[];
 
-// 프로젝트 라우트에 맞게 수정
-const DETAIL_PATH = (id: string) => `/artworks/${id}`;
-const TABS: Tab[] = ["artist", "artwork", "tag", "user"];
+// --- Helper Functions ---
+function hashCode(str: string) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) h = (h << 5) - h + str.charCodeAt(i);
+  return Math.abs(h);
+}
 
-function formatDate(iso?: string) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("ko-KR");
+const TAG_POOL = [
+  "회화", "드로잉", "사진", "조각", "추상",
+  "인물", "풍경", "모노톤", "컬러풀", "미니멀",
+];
+
+function genTags(seed: string) {
+  const h = hashCode(seed);
+  return [TAG_POOL[h % TAG_POOL.length]];
+}
+
+function getTags(a: Artwork) {
+  if (a.tags && a.tags.length > 0) return a.tags;
+  return genTags(String(a.id));
+}
+
+function getUploader(a: Artwork) {
+  if (a.uploader && a.uploader.trim()) return a.uploader.trim();
+  return `user_${String(a.id).slice(0, 4)}`;
+}
+
+function toMs(iso?: string) {
+  if (!iso) return null;
+  const ms = +new Date(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function sortAggList(list: Agg[], sort: Sort) {
+  const byStr = (a: string, b: string) => a.localeCompare(b, "ko");
+  if (sort === "views") {
+    return list.sort((a, b) => b.totalViews - a.totalViews || byStr(a.name, b.name));
+  }
+  if (sort === "oldest") {
+    return list.sort((a, b) => {
+      const ta = a.oldestAtMs ?? Number.POSITIVE_INFINITY;
+      const tb = b.oldestAtMs ?? Number.POSITIVE_INFINITY;
+      return ta - tb || byStr(a.name, b.name);
+    });
+  }
+  return list.sort((a, b) => {
+    const ta = a.latestAtMs ?? Number.NEGATIVE_INFINITY;
+    const tb = b.latestAtMs ?? Number.NEGATIVE_INFINITY;
+    return tb - ta || byStr(a.name, b.name);
+  });
 }
 
 export default function Search() {
   const { isLoggedIn } = useAuthStore();
+  const location = useLocation();
+  const basePath = location.pathname;
+  const [params, setParams] = useSearchParams();
 
+  // States
   const [tab, setTab] = useState<Tab>("artwork");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<Sort>("latest");
+  const [page, setPage] = useState(1);
+  const [isFocused, setIsFocused] = useState(false);
 
-  // parallax/lenis 적용 영역 ref
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const isLocked = (t: Tab) => (t === "tag" || t === "user") && !isLoggedIn;
+  const isLocked = useCallback((t: Tab) => (t === "tag" || t === "user") && !isLoggedIn, [isLoggedIn]);
 
   const onChangeTab = (t: Tab) => {
     if (isLocked(t)) return;
     setTab(t);
+    setPage(1);
   };
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setPage(1);
   };
 
-  // artwork 탭에서만 리스트 계산
-  const filteredArtworks = useMemo<Artwork[]>(() => {
-    if (tab !== "artwork") return [];
+  const makeHrefToArtworkSearch = useCallback((term: string) => {
+    const p = new URLSearchParams();
+    p.set("tab", "artwork");
+    p.set("sort", sort);
+    if (term) p.set("q", term);
+    return `${basePath}?${p.toString()}`;
+  }, [basePath, sort]);
+
+  // URL Sync - Initial Load (set-state-in-effect 방지 위해 의존성 최소화)
+  useEffect(() => {
+    const t = params.get("tab");
+    const qq = params.get("q");
+    const s = params.get("sort");
+    const p = params.get("page");
+
+    if (t && (TABS as string[]).includes(t)) setTab(t as Tab);
+    if (qq !== null) setQ(qq);
+    if (s && (["latest", "oldest", "views"] as string[]).includes(s)) setSort(s as Sort);
+    if (p) setPage(Number(p));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // 마운트 시에만 한 번 실행
+
+  // Update URL Params (Sync state to URL)
+  useEffect(() => {
+    const next = new URLSearchParams();
+    next.set("tab", tab);
+    next.set("sort", sort);
+    if (q.trim()) next.set("q", q.trim());
+    if (page > 1) next.set("page", String(page));
+    setParams(next, { replace: true });
+  }, [tab, q, sort, page, setParams]);
+
+  const placeholder = useMemo(() => {
+    if (tab === "artwork") return "Search Artworks...";
+    if (tab === "artist") return "Search Artists...";
+    if (tab === "tag") return "Search Tags...";
+    return "Search Users...";
+  }, [tab]);
+
+  const controlsDisabled = isLocked(tab);
+
+  // ✅ 1. 전체 데이터 필터링 & 정렬 (isLocked, makeHrefToArtworkSearch 의존성 추가)
+  const allFilteredItems = useMemo<GalleryItem[]>(() => {
+    if (isLocked(tab)) return [];
 
     const term = q.trim().toLowerCase();
-    let list = [...artworks];
+    const includes = (hay: string) => !term ? true : hay.toLowerCase().includes(term);
 
-    if (term) {
-      list = list.filter((x) => {
-        const hay = `${x.title ?? ""} ${x.artist ?? ""} ${x.id}`.toLowerCase();
-        return hay.includes(term);
-      });
+    if (tab === "artwork") {
+      let list = [...artworks];
+      if (term) {
+        list = list.filter((x) => {
+          const tags = getTags(x).join(" ");
+          const uploader = getUploader(x);
+          const hay = `${x.title ?? ""} ${x.artist ?? ""} ${tags} ${uploader} ${x.id}`;
+          return includes(hay);
+        });
+      }
+
+      if (sort === "latest") {
+        list.sort((a, b) => (toMs(b.createdAt) ?? -Infinity) - (toMs(a.createdAt) ?? -Infinity));
+      } else if (sort === "oldest") {
+        list.sort((a, b) => (toMs(a.createdAt) ?? Infinity) - (toMs(b.createdAt) ?? Infinity));
+      } else {
+        list.sort((a, b) => (b.views ?? 0) - (a.views ?? 0));
+      }
+
+      return list.map((a) => ({
+        key: `artwork:${a.id}`,
+        href: DETAIL_PATH(a.id),
+        thumb: a.thumbnail ?? a.src,
+        title: a.title ?? `Artwork ${a.id}`,
+        metaLeft: a.artist ?? "Unknown",
+        metaRight: "",
+        dateIso: a.createdAt,
+      }));
     }
 
-    if (sort === "latest") {
-      list.sort((a, b) => {
-        const ta = a.createdAt ? +new Date(a.createdAt) : 0;
-        const tb = b.createdAt ? +new Date(b.createdAt) : 0;
-        return tb - ta;
-      });
-    } else if (sort === "oldest") {
-      list.sort((a, b) => {
-        const ta = a.createdAt ? +new Date(a.createdAt) : 0;
-        const tb = b.createdAt ? +new Date(b.createdAt) : 0;
-        return ta - tb;
-      });
-    } else {
-      list.sort((a, b) => (b.views ?? 0) - (a.views ?? 0));
+    const map = new Map<string, Agg>();
+    for (const a of artworks) {
+      const createdMs = toMs(a.createdAt);
+      const thumb = a.thumbnail ?? a.src;
+      const views = a.views ?? 0;
+      const likes = a.likes ?? 0;
+
+      const keys = tab === "artist" ? [a.artist ?? "Unknown"] : tab === "tag" ? getTags(a).map(t => t.trim()).filter(Boolean) : [getUploader(a)];
+
+      for (const key of keys) {
+        if (!key) continue;
+        const prev = map.get(key);
+        if (!prev) {
+          map.set(key, { name: key, count: 1, totalViews: views, totalLikes: likes, latestAtMs: createdMs, oldestAtMs: createdMs, latestIso: a.createdAt, oldestIso: a.createdAt, thumb });
+          continue;
+        }
+        prev.count += 1;
+        prev.totalViews += views;
+        prev.totalLikes += likes;
+        if (createdMs != null) {
+          if (prev.latestAtMs == null || createdMs > prev.latestAtMs) { prev.latestAtMs = createdMs; prev.latestIso = a.createdAt; prev.thumb = thumb; }
+          if (prev.oldestAtMs == null || createdMs < prev.oldestAtMs) { prev.oldestAtMs = createdMs; prev.oldestIso = a.createdAt; }
+        }
+      }
     }
 
-    return list;
-  }, [tab, q, sort]);
+    let aggs = Array.from(map.values());
+    if (term) aggs = aggs.filter((x) => includes(x.name));
+    aggs = sortAggList(aggs, sort);
 
-  // 3열 분배(유저 예제 방식 그대로)
-  const col1 = useMemo(() => filteredArtworks.filter((_, i) => i % 3 === 0), [filteredArtworks]);
-  const col2 = useMemo(() => filteredArtworks.filter((_, i) => i % 3 === 1), [filteredArtworks]);
-  const col3 = useMemo(() => filteredArtworks.filter((_, i) => i % 3 === 2), [filteredArtworks]);
+    return aggs.map((x) => ({
+      key: `${tab}:${x.name}`,
+      href: makeHrefToArtworkSearch(x.name),
+      thumb: x.thumb,
+      title: tab === "tag" ? `#${x.name}` : x.name,
+      metaLeft: `${x.count} works`,
+      metaRight: "",
+      dateIso: sort === "oldest" ? x.oldestIso : x.latestIso,
+    }));
+  }, [tab, q, sort, isLocked, makeHrefToArtworkSearch]);
 
+  const totalItems = allFilteredItems.length;
+  const totalPages = Math.ceil(totalItems / ITEMS_PER_PAGE);
+
+  const currentItems = useMemo(() => {
+    const start = (page - 1) * ITEMS_PER_PAGE;
+    return allFilteredItems.slice(start, start + ITEMS_PER_PAGE);
+  }, [allFilteredItems, page]);
+
+  const col1 = useMemo(() => currentItems.filter((_, i) => i % 3 === 0), [currentItems]);
+  const col2 = useMemo(() => currentItems.filter((_, i) => i % 3 === 1), [currentItems]);
+  const col3 = useMemo(() => currentItems.filter((_, i) => i % 3 === 2), [currentItems]);
+
+  const handlePageChange = (newPage: number) => {
+    if (newPage >= 1 && newPage <= totalPages) {
+      setPage(newPage);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  // GSAP & Lenis Setup (isLocked 의존성 추가 및 smooth 옵션 수정)
   useEffect(() => {
-    // artwork 탭일 때만 parallax 동작
-    if (tab !== "artwork") return;
+    if (isLocked(tab)) return;
+    const grid = containerRef.current?.querySelector(".search-gallery-grid");
+    if (!grid) return;
 
-    // 1) Lenis (smooth scroll)
     const lenis = new Lenis({
       duration: 1.2,
       easing: (t: number) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-      smooth: true,
+      // smooth: true 속성은 타입 정의에서 빠졌을 수 있으므로 lerp 사용 권장
+      lerp: 0.1,
     });
 
-    // Lenis scroll -> ScrollTrigger sync
     lenis.on("scroll", ScrollTrigger.update);
-
     let rafId = 0;
     const raf = (time: number) => {
       lenis.raf(time);
@@ -118,9 +295,7 @@ export default function Search() {
     };
     rafId = requestAnimationFrame(raf);
 
-    // 2) GSAP parallax + opening
     const ctx = gsap.context(() => {
-      // 가운데 열: 느리게(아래로 살짝 밀림)
       gsap.to(".search-col-2", {
         yPercent: 15,
         ease: "none",
@@ -131,10 +306,8 @@ export default function Search() {
           scrub: true,
         },
       });
-
-      // 양쪽 열: 조금 더 빠르게(위로 당겨짐)
       gsap.to(".search-col-1, .search-col-3", {
-        yPercent: -15,
+        yPercent: -10,
         ease: "none",
         scrollTrigger: {
           trigger: ".search-gallery-grid",
@@ -143,13 +316,11 @@ export default function Search() {
           scrub: true,
         },
       });
-
-      // 오프닝 애니메이션
-      gsap.from(".search-gallery-item", {
-        y: 80,
+      gsap.from(".search-card", {
+        y: 60,
         opacity: 0,
-        duration: 1.2,
-        stagger: 0.06,
+        duration: 1,
+        stagger: 0.05,
         ease: "power3.out",
       });
     }, containerRef);
@@ -159,183 +330,101 @@ export default function Search() {
       lenis.destroy();
       ctx.revert();
     };
-  }, [tab]);
+  }, [tab, isLocked, currentItems]);
+
+  const renderCol = (colClass: string, items: GalleryItem[]) => (
+    <div className={`search-gallery-col ${colClass}`}>
+      {items.map((it) => (
+        <Link to={it.href} key={it.key} className="search-card">
+          <div className="search-card-media">
+            <img src={it.thumb} alt={it.title} loading="lazy" />
+            <div className="search-card-overlay"><span className="view-btn">View Detail</span></div>
+          </div>
+          <div className="search-card-info">
+            <h3 className="card-title">{it.title}</h3>
+            <p className="card-artist">{it.metaLeft}</p>
+          </div>
+        </Link>
+      ))}
+    </div>
+  );
 
   return (
-    <div className="searchPage" ref={containerRef}>
-      {/* 상단 컨트롤 */}
-      <header className="searchTop">
-        <h2 className="searchTitle">Search</h2>
-
-        <div className="searchTabs">
-          {TABS.map((t) => {
-            const locked = isLocked(t);
-            const active = tab === t;
-            return (
-              <button
-                key={t}
-                type="button"
-                className={`searchTab ${active ? "is-active" : ""}`}
-                onClick={() => onChangeTab(t)}
-                disabled={locked}
-                title={locked ? "로그인이 필요합니다" : ""}
-              >
-                {t} {locked ? "🔒" : ""}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="searchControls">
-          <form className="searchForm" onSubmit={onSubmit}>
+    <div className="search-page" ref={containerRef}>
+      <header className={`search-header ${isFocused ? "focused" : ""}`}>
+        <div className="search-container">
+          <form className="search-input-wrapper" onSubmit={onSubmit}>
             <input
-              className="searchInput"
+              type="text"
+              className="search-input"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="작품명/작가명/ID 검색"
-              disabled={tab !== "artwork"}
+              placeholder={placeholder}
+              onFocus={() => setIsFocused(true)}
+              onBlur={() => setIsFocused(false)}
+              disabled={controlsDisabled}
             />
-            <button className="searchBtn" type="submit" disabled={tab !== "artwork"}>
-              검색
+            <button type="submit" className="search-icon-btn" disabled={controlsDisabled}>
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M21 21L15 15M17 10C17 13.866 13.866 17 10 17C6.13401 17 3 13.866 3 10C3 6.13401 6.13401 3 10 3C13.866 3 17 6.13401 17 10Z" />
+              </svg>
             </button>
           </form>
 
-          <select
-            className="searchSelect"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as Sort)}
-            disabled={tab !== "artwork"}
-          >
-            <option value="latest">최신순</option>
-            <option value="oldest">오래된순</option>
-            <option value="views">조회수순</option>
-          </select>
+          <div className="search-toolbar">
+            <nav className="search-tabs">
+              {TABS.map((t) => {
+                const locked = isLocked(t);
+                return (
+                  <button
+                    key={t}
+                    className={`filter-btn ${tab === t ? "active" : ""}`}
+                    onClick={() => onChangeTab(t)}
+                    disabled={locked}
+                  >
+                    {t} {locked && "🔒"}
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="search-sort">
+              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} disabled={controlsDisabled} className="sort-select">
+                <option value="latest">Latest</option>
+                <option value="oldest">Oldest</option>
+                <option value="views">Popular</option>
+              </select>
+            </div>
+          </div>
         </div>
       </header>
 
-      {/* 잠금 탭 안내 */}
-      {isLocked(tab) ? (
-        <div className="searchPanel searchPanel--dashed">이 탭은 로그인 후 사용 가능합니다.</div>
-      ) : tab !== "artwork" ? (
-        <div className="searchPanel searchPanel--dashed">
-          현재는 <b>artwork</b> 탭만 목업 연결되어 있습니다.
-        </div>
-      ) : filteredArtworks.length === 0 ? (
-        <div className="searchPanel searchPanel--dashed">검색 결과가 없습니다.</div>
-      ) : (
-        <>
-          {/* 고정 텍스트(원하면 제거 가능) */}
-          <div className="searchHeroText" aria-hidden="true">
-            <h1>SEARCH</h1>
-            <p>Artwork Discovery</p>
-          </div>
-
-          {/* 3열 갤러리 그리드 */}
-          <div className="search-gallery-grid">
-            {/* col-1 */}
-            <div className="search-gallery-col search-col-1">
-              {col1.map((a) => {
-                const thumb = a.thumbnail ?? a.src;
-                const title = a.title ?? `Artwork ${a.id}`;
-                const artist = a.artist ?? "—";
-
-                return (
-                  <Link
-                    to={DETAIL_PATH(a.id)}
-                    key={a.id}
-                    className="search-gallery-item"
-                    aria-label={`Open artwork: ${title}`}
-                  >
-                    <div className="search-img-box">
-                      <img src={thumb} alt={title} loading="lazy" />
-
-                      {/* ✅ 호버 오버레이 정보 */}
-                      <div className="search-hoverInfo">
-                        <div className="search-hoverTitle">{title}</div>
-                        <div className="search-hoverMeta">
-                          <span className="search-hoverArtist">{artist}</span>
-                          <span className="search-hoverStats">
-                            👁 {a.views ?? "—"} · ♥ {a.likes ?? "—"}
-                          </span>
-                        </div>
-                        <div className="search-hoverDate">{formatDate(a.createdAt)}</div>
-                      </div>
-                    </div>
-
-                    {/* 아래 정보(원하면 삭제 가능) */}
-                    <div className="search-item-info">
-                      <span className="search-info-title">{title}</span>
-                      <span className="search-info-artist">{artist}</span>
-                    </div>
-                  </Link>
-                );
-              })}
+      <main className="search-body">
+        {isLocked(tab) ? (
+          <div className="search-empty"><p>Please log in to search by {tab}.</p></div>
+        ) : totalItems === 0 ? (
+          <div className="search-empty"><p>No results found.</p></div>
+        ) : (
+          <>
+            <div className="search-gallery-grid">
+              {renderCol("search-col-1", col1)}
+              {renderCol("search-col-2", col2)}
+              {renderCol("search-col-3", col3)}
             </div>
 
-            {/* col-2 */}
-            <div className="search-gallery-col search-col-2">
-              {col2.map((a) => {
-                const thumb = a.thumbnail ?? a.src;
-                const title = a.title ?? `Artwork ${a.id}`;
-                const artist = a.artist ?? "—";
-
-                return (
-                  <Link to={DETAIL_PATH(a.id)} key={a.id} className="search-gallery-item">
-                    <div className="search-img-box">
-                      <img src={thumb} alt={title} loading="lazy" />
-                      <div className="search-hoverInfo">
-                        <div className="search-hoverTitle">{title}</div>
-                        <div className="search-hoverMeta">
-                          <span className="search-hoverArtist">{artist}</span>
-                          <span className="search-hoverStats">
-                            👁 {a.views ?? "—"} · ♥ {a.likes ?? "—"}
-                          </span>
-                        </div>
-                        <div className="search-hoverDate">{formatDate(a.createdAt)}</div>
-                      </div>
-                    </div>
-                    <div className="search-item-info">
-                      <span className="search-info-title">{title}</span>
-                      <span className="search-info-artist">{artist}</span>
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-
-            {/* col-3 */}
-            <div className="search-gallery-col search-col-3">
-              {col3.map((a) => {
-                const thumb = a.thumbnail ?? a.src;
-                const title = a.title ?? `Artwork ${a.id}`;
-                const artist = a.artist ?? "—";
-
-                return (
-                  <Link to={DETAIL_PATH(a.id)} key={a.id} className="search-gallery-item">
-                    <div className="search-img-box">
-                      <img src={thumb} alt={title} loading="lazy" />
-                      <div className="search-hoverInfo">
-                        <div className="search-hoverTitle">{title}</div>
-                        <div className="search-hoverMeta">
-                          <span className="search-hoverArtist">{artist}</span>
-                          <span className="search-hoverStats">
-                            👁 {a.views ?? "—"} · ♥ {a.likes ?? "—"}
-                          </span>
-                        </div>
-                        <div className="search-hoverDate">{formatDate(a.createdAt)}</div>
-                      </div>
-                    </div>
-                    <div className="search-item-info">
-                      <span className="search-info-title">{title}</span>
-                      <span className="search-info-artist">{artist}</span>
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-        </>
-      )}
+            {totalPages > 1 && (
+              <div className="search-pagination">
+                <button className="page-control-btn" disabled={page === 1} onClick={() => handlePageChange(page - 1)}>&larr; Prev</button>
+                <div className="page-numbers">
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
+                    <button key={p} className={`page-number-btn ${p === page ? "active" : ""}`} onClick={() => handlePageChange(p)}>{p}</button>
+                  ))}
+                </div>
+                <button className="page-control-btn" disabled={page === totalPages} onClick={() => handlePageChange(page + 1)}>Next &rarr;</button>
+              </div>
+            )}
+          </>
+        )}
+      </main>
     </div>
   );
 }

@@ -1,96 +1,97 @@
 // FE/src/pages/profile/tabs/FeedTab.tsx
-import { useEffect, useRef, useState } from "react";
-import { useOutletContext, useParams } from "react-router-dom";
-import { profileApi } from "../api";
-import type { FeedItem, ProfileRole } from "../types";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useOutletContext, useParams } from "react-router-dom";
+import {
+  listPostsByAuthor,
+  subscribePostsUpdated,
+  type LocalMode,
+} from "../../../features/posts/local";
 
-type OutletCtx = { role: ProfileRole };
+import { useAuthStore } from "../../../features/auth/store";
+import type { ProfileOutletContext } from "../Profile";
+import "./profileTabs.css";
+
+type GridItem = {
+  id: string;
+  imageUrl: string;
+  createdAt: string;
+};
 
 export default function FeedTab() {
+  const nav = useNavigate();
   const { id } = useParams();
-  const profileId = id ?? "";
-  const { role } = useOutletContext<OutletCtx>();
+  const { profile } = useOutletContext<ProfileOutletContext>();
 
-  const [items, setItems] = useState<FeedItem[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [hasNext, setHasNext] = useState(true);
-  const [loading, setLoading] = useState(false);
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const authUser = useAuthStore((s) => s.user); // { memberUuid, name } | null
+  const rawProfileId = id ?? "";
+  const [tick, setTick] = useState(0);
 
-  const loadMore = async () => {
-    if (!profileId) return;
-    if (loading || !hasNext) return;
+  const effectiveProfileId = useMemo(() => {
+    if (!rawProfileId) return "";
+    if (rawProfileId === "me") return authUser?.memberUuid ?? "";
+    return rawProfileId;
+  }, [rawProfileId, authUser?.memberUuid]);
 
-    setLoading(true);
-    try {
-      const res =
-        role === "ARTIST"
-          ? await profileApi.getArtistFeed(profileId, cursor)
-          : await profileApi.getUserFeed(profileId, cursor);
+  const mode: LocalMode = useMemo(
+    () => (profile.role === "ARTIST" ? "ARTIST" : "USER"),
+    [profile.role],
+  );
 
-      setItems((prev) => {
-        const seen = new Set(prev.map((p) => p.id));
-        const next = [...prev];
-        for (const item of res.items) {
-          if (!seen.has(item.id)) next.push(item);
-        }
-        return next;
-      });
-      setCursor(res.nextCursor ?? null);
-      setHasNext(Boolean(res.nextCursor));
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => {
+    const unsub = subscribePostsUpdated(() => setTick((t) => t + 1));
+    return () => unsub();
+  }, []);
+
+  const items: GridItem[] = useMemo(() => {
+    if (!effectiveProfileId) return [];
+
+    const posts = listPostsByAuthor(effectiveProfileId, mode);
+
+    return posts
+      .filter(
+        (p) => typeof p.imageUrl === "string" && p.imageUrl.trim().length > 0,
+      )
+      .map((p) => ({
+        id: p.id,
+        imageUrl: p.imageUrl!,
+        createdAt: p.createdAt ?? "",
+      }))
+      .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  }, [effectiveProfileId, mode, tick]);
+
+  const goDetail = (contentId: string) => {
+    if (mode === "ARTIST") nav(`/artworks/${contentId}`);
+    else nav(`/posts/${contentId}`);
   };
 
-  useEffect(() => {
-    setItems([]);
-    setCursor(null);
-    setHasNext(true);
-  }, [profileId, role]);
-
-  useEffect(() => {
-    loadMore();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profileId, role]);
-
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return;
-
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) loadMore();
-      },
-      { root: null, rootMargin: "200px", threshold: 0 }
-    );
-
-    io.observe(el);
-    return () => io.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasNext, loading, cursor, profileId, role]);
-
   return (
-    <div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+    <div className="tab-container">
+      <div className="tab-grid-3">
         {items.map((it) => (
           <button
             key={it.id}
-            style={{ padding: 0, border: "none", background: "transparent" }}
-            onClick={() => alert(`TODO: 상세 이동: ${it.id}`)}
+            type="button"
+            className="feed-item-btn"
+            onClick={() => goDetail(it.id)}
           >
             <img
               src={it.imageUrl}
               alt=""
-              style={{ width: "100%", aspectRatio: "1 / 1", objectFit: "cover", borderRadius: 8 }}
+              className="feed-img"
+              onError={(e) => {
+                e.currentTarget.style.visibility = "hidden";
+              }}
             />
           </button>
         ))}
       </div>
 
-      <div ref={sentinelRef} style={{ height: 1 }} />
-      {loading && <div style={{ padding: 12 }}>로딩중...</div>}
-      {!hasNext && <div style={{ padding: 12, color: "#666" }}>마지막입니다.</div>}
+      {items.length === 0 && (
+        <div className="tab-empty">
+          <div className="tab-empty-title">No Posts Yet</div>
+          <div>아직 업로드한 게시물이 없습니다.</div>
+        </div>
+      )}
     </div>
   );
 }
