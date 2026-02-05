@@ -43,6 +43,12 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
     { value: "BASIC", label: "Basic (기본)" },
     { value: "MODERN", label: "Modern (모던)" },
     { value: "MINIMAL", label: "Minimal (미니멀)" },
+    { value: "HOLO_ABSTRACT", label: "Holo (홀로)" },
+    { value: "SIMPLE", label: "Simple (심플)" },
+    { value: "PURPLE", label: "Purple (퍼플)" },
+    { value: "PINK", label: "Pink (핑크)" },
+    { value: "RED", label: "Red (레드)" },
+    
   ];
 
   const onPickPoster = useCallback(
@@ -80,7 +86,8 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
         {/* 1. 디자인 선택 */}
         <div className="loungeInputGroup">
           <label className="loungeLabel">티켓 디자인 선택</label>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 }}>
+          {/* <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}> */}
             {designOptions.map((opt) => {
               const active = form.ticketDesign === opt.value;
               return (
