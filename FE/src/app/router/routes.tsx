@@ -1,12 +1,19 @@
-//FE/src/app/router/routes.tsx
+// FE/src/app/router/routes.tsx
 import type { RouteObject } from "react-router-dom";
-import { Navigate, createBrowserRouter } from "react-router-dom"; // ✅ 추가
-import Guard from "../../components/common/Guard";
+import { Navigate, createBrowserRouter, redirect } from "react-router-dom";
+
+import { useAuthStore } from "../../features/auth/store";
+import Guard from "./Guard";
 import AppLayout from "../layouts/AppLayout";
-import Guide from "../../pages/guide/Guide";
 
 import Home from "../../pages/home/Home";
+import HomePC from "../../pages/home/HomePC";
+import HomeMobile from "../../pages/home/HomeMobile";
+import Hall from "../../pages/hall";
+
 import Search from "../../pages/search/Search";
+import Guide from "../../pages/guide/Guide";
+import YourPreference from "../../pages/yourpreference/YourPreference";
 
 import Login from "../../pages/auth/Login";
 import Signup from "../../pages/auth/Signup";
@@ -15,142 +22,300 @@ import Feed from "../../pages/feed/Feed";
 
 import Lounge from "../../pages/lounge/Lounge";
 import LoungeIndex from "../../pages/lounge/LoungeIndex";
+
 import CollectBook from "../../pages/lounge/user/collectbook/CollectBook";
 import CollectBookScan from "../../pages/lounge/user/collectbook/CollectBookScan";
 import CollectBookDetail from "../../pages/lounge/user/collectbook/CollectBookDetail";
-
 import Taste from "../../pages/lounge/user/Taste";
-import Quiz from "../../pages/lounge/user/Quiz";
+import RemindQuiz from "../../pages/lounge/user/RemindQuiz";
 
-import TicketQr from "../../pages/lounge/artist/TicketQr";
+import QrEntry from "../../pages/lounge/artist/qr/QrEntry";
+import TicketQr from "../../pages/lounge/artist/qr/TicketQr";
+
 import Portfolio from "../../pages/lounge/artist/Portfolio";
 import FanLetter from "../../pages/lounge/artist/FanLetter";
-
-import PostDetail from "../../pages/posts/PostDetail";
-import PostCreate from "../../pages/posts/PostCreate";
-import PostCreateRedirect from "../../pages/posts/PostCreateRedirect";
+import FanLetterCompose from "../../pages/fanLetter/FanLetterCompose";
 
 import Profile from "../../pages/profile/Profile";
 import FeedTab from "../../pages/profile/tabs/FeedTab";
 import CollectionTab from "../../pages/profile/tabs/CollectionTab";
 import PortfolioTab from "../../pages/profile/tabs/PortfolioTab";
+import Exhibit from "../../pages/exhibit/Exhibit";
 
-import ArtworkDetail from "../../pages/artwork/ArtworkDetail";
+import ArtworkCreate from "../../pages/artworks/ArtworkCreate";
+import ArtworkEdit from "../../pages/artworks/ArtworkEdit";
+import ArtworkDetail from "../../pages/artworks/ArtworkDetail";
+
+import ReviewCreate from "../../pages/reviews/ReviewCreate";
+import ReviewEdit from "../../pages/reviews/ReviewEdit";
+import ReviewDetail from "../../pages/reviews/ReviewDetail";
+
 import NotFound from "../../pages/notfound/NotFound";
+import PrivacyPolicy from "../../pages/legal/PrivacyPolicy";
+import TermsOfService from "../../pages/legal/TermsOfService";
+import { path } from "framer-motion/client";
 
-import PrivacyPolicyContent from "../../components/legal/PrivacyPolicyContent";
-import TermsOfServiceContent from "../../components/legal/TermsOfServiceContent";
+const KEY_PREF_USED = "arnnect_pref_used_v1";
+const USE_MOCK = String(import.meta.env.VITE_USE_MOCK) === "true";
 
-import YourPreference from "../../pages/yourpreference/YourPreference";
+function preferenceOnceLoader() {
+  const { isLoggedIn } = useAuthStore.getState();
+  if (isLoggedIn) return null;
 
+  if (USE_MOCK) {
+    const used = localStorage.getItem(KEY_PREF_USED) === "true";
+    if (used) throw redirect("/login");
+  }
+  return null;
+}
 
 export const routes: RouteObject[] = [
   {
     element: <AppLayout />,
     children: [
-      /* =========================
-       * ✅ Public (비로그인 접근)
-       * ========================= */
-      { path: "/", element: <Home /> },
-      { path: "home", element: <Home /> },
+      /* ---------------- Public ---------------- */
+      { path: "/", element: <Home />, handle: { navVariant: "home" } },
+      { path: "/home/pc", element: <HomePC />, handle: { navVariant: "home" } },
+      { path: "/home/mobile", element: <HomeMobile />, handle: { navVariant: "home" } },
+
       { path: "search", element: <Search /> },
       { path: "guide", element: <Guide /> },
-      { path: "preference", element: <YourPreference /> },
 
-      // ✅ ARNNECT 정책 페이지 경로 추가
-      { path: "privacy", element: <PrivacyPolicyContent /> },
-      { path: "terms", element: <TermsOfServiceContent /> },
-
-      /* =========================
-       * ✅ Guest Only (게스트만)
-       * ========================= */
+      { path: "main-hall", element: <HomePC />},
+      { path: "hall", element: <Hall />},
+      // 임시 전시장
+      { path: "exhibit", element: <Exhibit /> },
+      // 작가 전시장
+      { path: "exhibit/:artistId", element: <Exhibit /> },
+      // 로그인하면 회원가입을 막기
       {
-        element: <Guard guestOnly redirectTo="/feed" />,
+        element: <Guard guestOnly redirectTo="/hall" />,
         children: [
           { path: "login", element: <Login /> },
           { path: "signup", element: <Signup /> },
         ],
       },
 
-      /* =========================
-       * 🔒 Protected (로그인 필요)
-       * ========================= */
+      { path: "feed", element: <Feed /> },
+
+      { path: "preference", element: <YourPreference />, loader: preferenceOnceLoader },
+
+      { path: "legal/privacy", element: <PrivacyPolicy /> },
+      { path: "legal/terms", element: <TermsOfService /> },
+
+      { path: "privacy", element: <Navigate to="/legal/privacy" replace /> },
+      { path: "terms", element: <Navigate to="/legal/terms" replace /> },
+
+      /* ---------------- Protected ---------------- */
       {
         element: <Guard requireAuth />,
         children: [
-          { path: "feed", element: <Feed /> },
-
-          /* ---------- Posts ---------- */
-          { path: "posts/create", element: <PostCreateRedirect /> },
-          { path: "posts/create/artist", element: <PostCreate mode="ARTIST" /> },
-          { path: "posts/create/user", element: <PostCreate mode="USER" /> },
-          { path: "posts/:id", element: <PostDetail /> },
-
-          /* ---------- Lounge ---------- */
+          /* ---------------- Artworks ---------------- */
           {
-            path: "/lounge",
-            element: <Guard requireAuth />,
+            path: "artworks",
             children: [
+              // ✅ create (artist only)
               {
-                element: <Lounge />,
-                children: [
-                  { index: true, element: <LoungeIndex /> },
+                path: "create",
+                element: <Guard requireRole="artist" />,
+                children: [{ index: true, element: <ArtworkCreate /> }],
+              },
 
-                  {
-                    path: "collectbook",
-                    element: <Guard requireRole="general" />,
-                    children: [
-                      { index: true, element: <CollectBook /> },
-                      { path: "scan", element: <CollectBookScan /> }, 
-                      { path: ":id", element: <CollectBookDetail /> }, 
-                    ],
-                  },
-                  {
-                    path: "taste",
-                    element: <Guard requireRole="general" />,
-                    children: [{ index: true, element: <Taste /> }],
-                  },
-                  {
-                    path: "quiz",
-                    element: <Guard requireRole="general" />,
-                    children: [{ index: true, element: <Quiz /> }],
-                  },
-                  {
-                    path: "ticket",
-                    element: <Guard requireRole="artist" />,
-                    children: [{ index: true, element: <TicketQr /> }],
-                  },
-                  {
-                    path: "portfolio",
-                    element: <Guard requireRole="artist" />,
-                    children: [{ index: true, element: <Portfolio /> }],
-                  },
-                  {
-                    path: "fan-letter",
-                    element: <Guard requireRole="artist" />,
-                    children: [{ index: true, element: <FanLetter /> }],
-                  },
+              // (호환) /artworks/new -> /artworks/create
+              { path: "new", element: <Navigate to="/artworks/create" replace /> },
+
+              // detail
+              { path: ":artworkId", element: <ArtworkDetail /> },
+
+              // edit (artist only)
+              {
+                path: ":artworkId/edit",
+                element: <Guard requireRole="artist" />,
+                children: [{ index: true, element: <ArtworkEdit /> }],
+              },
+            ],
+          },
+
+          /* ---------------- Reviews ---------------- */
+          {
+            path: "reviews",
+            children: [
+              // ✅ create (general only)
+              {
+                path: "create",
+                element: <Guard requireRole="general" />,
+                children: [{ index: true, element: <ReviewCreate /> }],
+              },
+
+              // (호환) /reviews/new -> /reviews/create
+              { path: "new", element: <Navigate to="/reviews/create" replace /> },
+
+              // detail
+              { path: ":reviewId", element: <ReviewDetail /> },
+
+              // edit (general only)
+              {
+                path: ":reviewId/edit",
+                element: <Guard requireRole="general" />,
+                children: [{ index: true, element: <ReviewEdit /> }],
+              },
+            ],
+          },
+
+          /* ---------------- Members(Profile) ---------------- */
+          {
+            path: "members",
+            children: [
+              { index: true, element: <Navigate to="me" replace /> },
+              {
+                path: ":memberUuid", // memberUuid = "me" 허용
+                element: <Profile />,
+                children: [
+                  { index: true, element: <Navigate to="feed" replace /> },
+                  { path: "feed", element: <FeedTab /> },
+                  { path: "collection", element: <CollectionTab /> },
+                  { path: "portfolio", element: <PortfolioTab /> },
                 ],
               },
             ],
           },
 
-          /* ---------- Profile ---------- */
+          /* Preference / Taste / Remind / Analysis (canonical) */
+          { path: "taste", element: <Taste /> },
+          { path: "RemindQuiz", element: <RemindQuiz /> },
+          { path: "analysis", element: <Taste /> },
+          { path: "analysis/total", element: <Taste /> },
+
+          /* Tickets (canonical) */
           {
-            path: "profile/:id",
-            element: <Profile />,
+            path: "tickets",
             children: [
-              { index: true, element: <Navigate to="feed" relative="path" replace /> },
-              { path: "feed", element: <FeedTab /> },
-              { path: "collection", element: <CollectionTab /> },
-              { path: "portfolio", element: <PortfolioTab /> },
+              {
+                element: <Guard requireRole="artist" />,
+                children: [{ index: true, element: <QrEntry /> }],
+              },
+              {
+                path: "issue",
+                element: <Guard requireRole="artist" />,
+                children: [{ index: true, element: <TicketQr /> }],
+              },
+              {
+                path: "scan",
+                element: <Guard requireRole="general" />,
+                children: [{ index: true, element: <CollectBookScan /> }],
+              },
+              {
+                path: "portfolio",
+                element: <Guard requireRole="artist" />,
+                children: [{ index: true, element: <Portfolio /> }],
+              },
             ],
           },
 
-          /* ---------- Artworks ---------- */
-          { path: "artworks/:id", element: <ArtworkDetail /> },
+          /* CollectBook (canonical) */
+          {
+            path: "collectbook",
+            element: <Guard requireRole="general" />,
+            children: [
+              { index: true, element: <CollectBook /> },
+              { path: ":id", element: <CollectBookDetail /> },
+            ],
+          },
+
+          /* Fanletters (canonical) */
+          {
+            path: "fanletters",
+            element: <Guard requireRole="artist" />,
+            children: [{ index: true, element: <FanLetter /> }],
+          },
+
+          /* -------------- Legacy routes (점진 이관) -------------- */
+          {
+            path: "profile/:id",
+            loader: ({ params }) => redirect(`/members/${params.id ?? "me"}`),
+          },
+
+          // ✅ posts 계열 페이지는 삭제. "예전 링크"만 새 경로로 보내기.
+          {
+            path: "posts",
+            children: [
+              { path: "create", loader: () => redirect("/members/me") },
+              { path: "create/artist", loader: () => redirect("/artworks/create") },
+              { path: "create/user", loader: () => redirect("/reviews/create") },
+
+              // 예전 posts/:id는 어디로 보낼지 확정 전이면 feed로 유지
+              { path: ":id", loader: () => redirect("/feed") },
+            ],
+          },
+
+          /* ---------------- Lounge (B안: 내부 렌더링) ---------------- */
+          {
+            path: "lounge",
+            element: <Lounge />,
+            children: [
+              { index: true, element: <LoungeIndex /> },
+
+              // general
+              {
+                path: "collectbook",
+                element: <Guard requireRole="general" />,
+                children: [{ index: true, element: <CollectBook /> }],
+              },
+              {
+                path: "collectbook/scan",
+                element: <Guard requireRole="general" />,
+                children: [{ index: true, element: <CollectBookScan /> }],
+              },
+              {
+                path: "collectbook/:id",
+                element: <Guard requireRole="general" />,
+                children: [{ index: true, element: <CollectBookDetail /> }],
+              },
+              {
+                path: "taste",
+                element: <Guard requireRole="general" />,
+                children: [{ index: true, element: <Taste /> }],
+              },
+              {
+                path: "RemindQuiz",
+                element: <Guard requireRole="general" />,
+                children: [{ index: true, element: <RemindQuiz /> }],
+              },
+
+              // artist
+              {
+                path: "ticket",
+                element: <Guard requireRole="artist" />,
+                children: [{ index: true, element: <QrEntry /> }],
+              },
+              {
+                path: "qr/issue",
+                element: <Guard requireRole="artist" />,
+                children: [{ index: true, element: <TicketQr /> }],
+              },
+              {
+                path: "portfolio",
+                // 일반 유저 홀에서 전시장 진입을 위해 주석처리?
+                element: <Guard requireRole="artist" />,
+                children: [{ index: true, element: <Portfolio /> }],
+              },
+              {
+                path: "fan-letter",
+                element: <Guard requireRole="artist" />,
+                children: [{ index: true, element: <FanLetter /> }],
+              },
+
+              // fanletter compose (general)
+              {
+                path: "fanletters/compose/:id",
+                element: <Guard requireRole="general" />,
+                children: [{ index: true, element: <FanLetterCompose /> }],
+              },
+            ],
+          },
         ],
       },
+
       { path: "*", element: <NotFound /> },
     ],
   },

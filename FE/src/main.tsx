@@ -1,22 +1,19 @@
 // FE/src/main.tsx
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { RouterProvider } from "react-router-dom";
-import { router } from "./app/router/routes";
+
+import App from "./App";
 import "./styles/global.css";
+
 import { useAuthStore } from "./features/auth/store";
 
+// ✅ DEV에서만 디버깅 편의
 if (import.meta.env.DEV) {
-  (window as any).__auth = useAuthStore; // 콘솔에서 __auth.getState() 가능
+  (window as any).__auth = useAuthStore;
 }
-
-
-import { seedMockDB } from "./mocks"; // ✅
-const USE_MOCK = import.meta.env.VITE_USE_MOCK !== "false";
-if (USE_MOCK) seedMockDB();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <RouterProvider router={router} />
-  </React.StrictMode>
+    <App />
+  </React.StrictMode>,
 );

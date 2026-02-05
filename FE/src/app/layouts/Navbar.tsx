@@ -1,13 +1,13 @@
-// FE/src/layouts/Navbar.tsx
+// FE/src/components/layout/Navbar.tsx
 import { useEffect, useMemo, useState, Suspense } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useNavigate, useLocation, useMatches } from "react-router-dom";
 import { Canvas } from "@react-three/fiber";
+
 import { useAuthStore } from "../../features/auth/store";
-import HoverModel from "../../components/HoverModel";
-import LogoutModal from "../../components/common/LogoutModal";
+import HoverModel from "../../shared/ui/three/HoverModel";
+import LogoutModal from "../../shared/ui/modals/LogoutModal";
 import "../../styles/navbar.css";
 
-// ✅ 3D 도형 타입 정의
 type ShapeType = "knot" | "sphere" | "box" | "octahedron" | "torus";
 
 type MenuItem = {
@@ -22,29 +22,49 @@ export default function Navbar() {
   const [open, setOpen] = useState(false);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+
   const navigate = useNavigate();
   const location = useLocation();
+  const matches = useMatches();
 
-  // ✅ 모달 상태 관리
+  // ✅ 홈 판별: handle.navVariant + pathname fallback
+  const isHome =
+    location.pathname === "/" ||
+    matches.some((m) => (m.handle as any)?.navVariant === "home");
+
+  const [isTop, setIsTop] = useState(true);
   const [isModalOpen, setModalOpen] = useState(false);
 
   const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
   const logout = useAuthStore((s) => s.logout);
 
-  // 1. 로그아웃 버튼 클릭 -> 모달 열기
+  useEffect(() => {
+    const handleResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  // ✅ 라우트 바뀌면 열린 메뉴/hover 상태 정리
+  useEffect(() => {
+    setOpen(false);
+    setHoveredKey(null);
+  }, [location.pathname]);
+
   const handleLogoutClick = () => {
+    setOpen(false);
+    setHoveredKey(null);
     setModalOpen(true);
-    // setOpen(false); // 메뉴를 닫고 싶으면 주석 해제
   };
 
-  // 2. 모달에서 '확인' -> 실제 로그아웃
   const handleConfirmLogout = () => {
     logout();
+    setOpen(false);
+    setHoveredKey(null);
     setModalOpen(false);
     navigate("/");
   };
 
-  // ESC 키로 메뉴 닫기 & 스크롤 잠금 처리
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -53,64 +73,85 @@ export default function Navbar() {
     if (open) {
       document.addEventListener("keydown", onKeyDown);
       document.body.style.overflow = "hidden";
+      document.body.classList.add("nav-menu-open");
     } else {
       document.body.style.overflow = "";
+      document.body.classList.remove("nav-menu-open");
     }
 
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = "";
+      document.body.classList.remove("nav-menu-open");
     };
   }, [open]);
 
-  // ✅ 메뉴 아이템 정의 (Shape 포함)
+  useEffect(() => {
+    if (!isHome) {
+      setIsTop(false);
+      return;
+    }
+    const onScroll = () => setIsTop(window.scrollY <= 20);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [isHome]);
+
   const items: MenuItem[] = useMemo(
     () => [
       { key: "home", label: "Home", path: "/", shape: "knot" },
+      { key: "close", label: "", type: "close" },
       { key: "yourpreference", label: "너의 취향은", path: "/preference", shape: "octahedron" },
       { key: "search", label: "Search", path: "/search", shape: "sphere" },
-      { key: "close", label: "", type: "close" }, // 닫기 버튼은 3D 없음
-
       { key: "feed", label: "Feed", path: "/feed", shape: "box" },
       { key: "lounge", label: "Lounge", path: "/lounge", shape: "torus" },
-      { key: "profile", label: "Profile", path: "/profile/me/feed", shape: "sphere" },
+      { key: "profile", label: "Profile", path: "/members/me/feed", shape: "sphere" },
       { key: "auth", label: "Login/Out", path: "", shape: "knot" },
     ],
-    []
+    [],
   );
 
   const handleItemClick = (item: MenuItem) => {
-    // 1. 닫기 버튼
     if (item.type === "close") {
       setOpen(false);
       return;
     }
 
-    // 2. 로그인/로그아웃 버튼
     if (item.key === "auth") {
       if (!isLoggedIn) {
         navigate("/login", { state: { from: location.pathname } });
         setOpen(false);
       } else {
-        // ✅ 바로 로그아웃 하지 않고 모달 열기
+        setOpen(false);
+        setHoveredKey(null);
         handleLogoutClick();
       }
       return;
     }
 
-    // 3. 일반 페이지 이동
     if (item.path) {
       navigate(item.path);
       setOpen(false);
     }
   };
 
+  const headerClassName = [
+    "nav",
+    isHome ? "nav--home" : "nav--solid",
+    isHome && isTop ? "nav--transparent" : "nav--elevated",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  // ✅ 홈에서는 Navbar “보이기만” 숨김
+  // ⚠️ 조건부 렌더링으로 header를 없애면 #menu4가 사라져 HomeMobile 트리거가 깨짐
+  const shouldHideHeader = isHome; // 필요하면: isHome && isMobile 로 바꿔도 됨
+
   return (
     <>
-      {/* 1. 상단 고정 네비바 */}
-      <header className="nav">
+      <header className={headerClassName} style={shouldHideHeader ? { display: "none" } : undefined}>
         <div className="navInner">
-          <button className="navBrand" type="button" onClick={() => navigate("/")}>
+          <button className="navBrand" type="button" onClick={() => navigate(isLoggedIn ? "/hall" : "/")}>
             ARNNECT
           </button>
 
@@ -128,7 +169,6 @@ export default function Navbar() {
         </div>
       </header>
 
-      {/* 2. 전체 화면 오버레이 메뉴 */}
       <div className={`refMenu ${open ? "open" : ""}`} aria-hidden={!open}>
         <div className="refMenuGrid">
           {items.map((it) => (
@@ -145,22 +185,14 @@ export default function Navbar() {
               ) : (
                 <>
                   <span className="refLabel">
-                    {it.key === "auth"
-                      ? isLoggedIn
-                        ? "LOGOUT"
-                        : "LOGIN"
-                      : it.label}
+                    {it.key === "auth" ? (isLoggedIn ? "LOGOUT" : "LOGIN") : it.label}
                   </span>
 
-                  {/* ✨ 3D 영역: Shape 프롭 전달 ✨ */}
                   {hoveredKey === it.key && (
                     <div className="ref3DWrapper">
                       <Canvas camera={{ position: [0, 0, 5], fov: 50 }}>
                         <Suspense fallback={null}>
-                          <HoverModel 
-                            color="#ffffff" 
-                            shape={it.shape} 
-                          />
+                          <HoverModel color="#ffffff" shape={it.shape} />
                         </Suspense>
                       </Canvas>
                     </div>
@@ -172,12 +204,7 @@ export default function Navbar() {
         </div>
       </div>
 
-      {/* ✅ [추가] 로그아웃 모달 */}
-      <LogoutModal
-        isOpen={isModalOpen}
-        onClose={() => setModalOpen(false)}
-        onConfirm={handleConfirmLogout}
-      />
+      <LogoutModal isOpen={isModalOpen} onClose={() => setModalOpen(false)} onConfirm={handleConfirmLogout} />
     </>
   );
 }

@@ -1,66 +1,147 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+// FE/src/pages/auth/Login.tsx
+import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+
 import { apiLogin } from "../../features/auth/api";
-import type { UserRole } from "../../features/auth/types";
+import type { LoginResponse, UserRole } from "../../features/auth/types";
 import { useAuthStore } from "../../features/auth/store";
-import { setMe, seedMyPosts, type PostRole } from "../../features/feed/mockData";
+
 import "./login.css";
 
-const MY_SEED_PREFIX = "comet_mock_my_posts_seeded_v1";
+// ---------- helpers ----------
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
+function pickStr(obj: Record<string, unknown>, key: string): string | undefined {
+  const v = obj[key];
+  return typeof v === "string" ? v : undefined;
+}
+
+/**
+ * ✅ 서버 role이 어떤 형태로 오든 FE 표준("general"|"artist")로 정규화
+ * - "ARTIST", "artist", "ROLE_ARTIST" => artist
+ * - 그 외는 general 처리
+ */
+function normalizeRole(input: unknown): "general" | "artist" {
+  const v = String(input ?? "").toLowerCase();
+  if (v.includes("artist")) return "artist";
+  if (v.includes("user") || v.includes("general")) return "general";
+  return "general";
+}
+
+/** ✅ UI 토글은 UserRole을 쓰되 CSS가 USER/ARTIST 클래스에 의존할 수 있어 UI용 라벨로 변환 */
+function toUiRole(role: UserRole): "USER" | "ARTIST" {
+  return String(role).toLowerCase().includes("artist") ? "ARTIST" : "USER";
+}
+
+/** location.state에서 from 경로 안전하게 뽑기 */
+function pickReturnUrlFromState(state: unknown): string | null {
+  if (!isRecord(state)) return null;
+  const from = state.from;
+  return typeof from === "string" && from.trim() ? from : null;
+}
+
+/** apiLogin 응답에서 token 안전하게 뽑기 */
+function pickToken(res: unknown): string | null {
+  if (!isRecord(res)) return null;
+  const token = pickStr(res, "token");
+  return token && token.trim() ? token : null;
+}
+
+/**
+ * ✅ JWT payload 디코드 (서명 검증은 서버가 함 → FE는 UI/라우팅 용도로만 사용)
+ * payload에서 보통:
+ * - sub: memberUuid
+ * - role: "USER" | "ARTIST" (혹은 프로젝트 enum)
+ */
+function parseJwtPayload(token: string): Record<string, unknown> | null {
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return null;
+
+    // base64url -> base64
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, "=");
+
+    const jsonStr = atob(padded);
+    const payload = JSON.parse(jsonStr) as unknown;
+
+    return isRecord(payload) ? payload : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function Login() {
   const nav = useNavigate();
+  const location = useLocation();
   const [sp] = useSearchParams();
-  const returnUrl = sp.get("returnUrl");
+
+  const returnUrl = sp.get("returnUrl") || pickReturnUrlFromState(location.state as unknown) || null;
 
   const login = useAuthStore((s) => s.login);
 
-  const [role, setRole] = useState<UserRole>("USER");
-  const [email, setEmail] = useState("user@test.com");
+  // ✅ UI 토글 (BE 인증에는 영향 없음: 스타일/UX 용)
+  const [role, setRole] = useState<UserRole>("general" as UserRole);
+
+  // 편의상 기본 입력값
+  const [email, setEmail] = useState("E107@ssafy.com");
   const [password, setPassword] = useState("123456789");
+
   const [showPw, setShowPw] = useState(false);
   const [remember, setRemember] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const themeColor = role === "USER" ? "#ffffff" : "#C8A97E";
+  const uiRole = toUiRole(role);
+  const themeColor = uiRole === "USER" ? "#ffffff" : "#C8A97E";
   const subTitle =
-    role === "USER" ? "Discover your taste in art." : "Share your inspiration with the world.";
+    uiRole === "USER" ? "Discover your taste in art." : "Share your inspiration with the world.";
 
   useEffect(() => setError(null), [role, email, password]);
 
-  async function onSubmit(e: React.FormEvent) {
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setLoading(true);
     setError(null);
 
     try {
-      const res = await apiLogin({ email, password, role, remember });
+      const res: LoginResponse = await apiLogin({ email, password, role });
 
-      // 1) auth store 저장 (memberUuid 필수)
-      login({
-        token: res.token,
-        role: res.role === "USER" ? "general" : "artist",
-        remember,
-        user: { memberUuid: res.memberUuid, name: res.name },
-      });
+      const token = pickToken(res);
+      if (!token) throw new Error("로그인 응답에 accessToken(token)이 없습니다.");
 
-      // 2) feed mockData의 "현재 유저(me)"도 같이 세팅 (posts 작성자 매칭용)
-      const postRole: PostRole = res.role === "ARTIST" ? "ARTIST" : "USER";
-      setMe({ id: res.memberUuid, name: res.name, role: postRole });
+      // ✅ BE가 role을 토큰 claim으로 넣어주므로, 여기서 role 확정
+      const payload = parseJwtPayload(token);
+      const rawRole = payload?.role;
+      const rawSub = payload?.sub;
 
-      // 3) 내 글 seed (유저별 1회만)
-      const seedKey = `${MY_SEED_PREFIX}.${res.memberUuid}`;
-      if (localStorage.getItem(seedKey) !== "1") {
-        try {
-          seedMyPosts(8);
-        } catch {
-          // seedMyPosts 내부에서 me 없으면 throw 가능 -> 위에서 setMe 했으니 보통 안 남
-        }
-        localStorage.setItem(seedKey, "1");
+      if (!rawSub || typeof rawSub !== "string") {
+        throw new Error("토큰 payload에 sub(memberUuid)가 없습니다.");
+      }
+      if (rawRole == null) {
+        // 현재 BE JwtTokenProvider에서 claim("role", role.name()) 하므로 일반적으로 여기 안 걸려야 정상
+        throw new Error("토큰 payload에 role이 없습니다.");
       }
 
-      nav(returnUrl || "/");
+      const actualRole = normalizeRole(rawRole);
+      const memberUuid = rawSub;
+
+      // ✅ UI에서 토글을 잘못 눌러도, 실제 role로 저장(자동 정정)
+      login({
+        token,
+        role: actualRole,
+        remember,
+        user: {
+          memberUuid,
+          // name은 토큰에 없으니 우선 email로 대체 (프로필 페이지에서 /member/my로 채우면 됨)
+          name: email,
+        },
+      });
+      
+      console.log("LOGIN OK -> go /main-hall");
+      nav("/main-hall", { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "이메일 또는 비밀번호를 확인해주세요.");
     } finally {
@@ -69,7 +150,7 @@ export default function Login() {
   }
 
   return (
-    <div className={`auth-page ${role === "ARTIST" ? "mode-artist" : "mode-user"}`}>
+    <div className={`auth-page ${uiRole === "ARTIST" ? "mode-artist" : "mode-user"}`}>
       <div className="auth-visual">
         <div className="visual-overlay" />
         <img
@@ -91,22 +172,23 @@ export default function Login() {
           </div>
 
           <div className="role-switch-container">
-            <div className="role-track" style={{ "--active-color": themeColor } as React.CSSProperties}>
+            <div className="role-track" style={{ "--active-color": themeColor } as CSSProperties}>
               <button
                 type="button"
-                className={`role-btn ${role === "USER" ? "active" : ""}`}
-                onClick={() => setRole("USER")}
+                className={`role-btn ${uiRole === "USER" ? "active" : ""}`}
+                onClick={() => setRole("general" as UserRole)}
               >
                 Collector
               </button>
               <button
                 type="button"
-                className={`role-btn ${role === "ARTIST" ? "active" : ""}`}
-                onClick={() => setRole("ARTIST")}
+                className={`role-btn ${uiRole === "ARTIST" ? "active" : ""}`}
+                onClick={() => setRole("artist" as UserRole)}
               >
                 Artist
               </button>
-              <div className={`role-slider ${role}`} />
+
+              <div className={`role-slider ${uiRole}`} />
             </div>
           </div>
 
@@ -151,13 +233,13 @@ export default function Login() {
             {error && <div className="error-message">{error}</div>}
 
             <button type="submit" className="submit-btn" disabled={loading}>
-              {loading ? "Processing..." : role === "USER" ? "LOG IN" : "ARTIST LOG IN"}
+              {loading ? "Processing..." : uiRole === "USER" ? "LOG IN" : "ARTIST LOG IN"}
               <span className="arrow">→</span>
             </button>
           </form>
 
           <div className="auth-footer">
-            Don't have an account?{" "}
+            Don&apos;t have an account?{" "}
             <Link to="/signup" className="signup-link">
               Sign Up
             </Link>

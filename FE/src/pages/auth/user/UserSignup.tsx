@@ -1,3 +1,5 @@
+//FE/src/pages/auth/user/UserSignup.tsx
+
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "./usersignup.css"; // CSS 파일명 확인
@@ -7,14 +9,14 @@ import SignupPreviewCard from "./UserSignupPreviewCard";
 import StepConsent from "./UserStep2Consent";
 import { apiSignupUser } from "../../../features/auth/api";
 import { validateAccountStep, validateConsent, type AccountStepValue } from "../utils/validation";
-import { checkEmailDupMock } from "../utils/emailDupCheck";
+import { apiCheckEmailDup } from "../../../features/auth/api";
 
 export default function UserSignup({ onBack }: { onBack: () => void }) {
   const nav = useNavigate();
   const [step, setStep] = useState<1 | 2>(1);
 
   const [u1, setU1] = useState<AccountStepValue>({
-    email: "", name: "", password: "", phone: "",
+    email: "", name: "", nickname: "", password: "", phone: "",
   });
   const [pw2, setPw2] = useState("");
 
@@ -45,7 +47,7 @@ export default function UserSignup({ onBack }: { onBack: () => void }) {
     }
     setCheckingEmail(true);
     try {
-      const r = await checkEmailDupMock(email);
+      const r = await apiCheckEmailDup(email);
       setEmailChecked(r.ok);
       setEmailCheckMsg(r.message);
     } catch (e: any) {
@@ -80,11 +82,14 @@ export default function UserSignup({ onBack }: { onBack: () => void }) {
       await apiSignupUser({
         email: u1.email.trim(),
         password: u1.password,
-        passwordConfirm: pw2,
         name: u1.name.trim(),
-        phone: u1.phone.trim(),
-        agreements: { all: false, terms: true, privacy: true, marketing: false },
+        nickname: u1.nickname.trim(),                // ✅ 아직 UI 없으면 name으로 대체 OK
+        phone: u1.phone.replace(/[^0-9]/g, ""),  // ✅ 하이픈/공백 제거
+        birth: "2000-01-01",                     // TODO: UI에서 받기
+        isAgree: privacyConsent,
+        // image: 선택 구현하면 File 넣기
       });
+
       nav("/login");
     } catch (err: any) {
       setError(err?.message ?? "회원가입에 실패했습니다.");

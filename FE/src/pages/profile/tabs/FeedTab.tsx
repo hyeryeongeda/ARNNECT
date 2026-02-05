@@ -1,89 +1,180 @@
 // FE/src/pages/profile/tabs/FeedTab.tsx
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useOutletContext, useParams } from "react-router-dom";
-import {
-  listPostsByAuthor,
-  subscribePostsUpdated,
-  type LocalMode,
-} from "../../../features/posts/local";
 
+import { profileApi } from "../../../features/profile/api";
 import { useAuthStore } from "../../../features/auth/store";
 import type { ProfileOutletContext } from "../Profile";
+import type { FeedItem } from "../../../features/profile/types";
 import "./profileTabs.css";
 
-type GridItem = {
-  id: string;
-  imageUrl: string;
-  createdAt: string;
-};
+// ✅ 공용 resolveMediaUrl 사용 (DEV 프록시 + /src prefix 보정 포함)
+import { resolveMediaUrl } from "../../artworks/detail/utils";
+
+/** 안전 파서 */
+type JsonObject = Record<string, unknown>;
+function isObject(v: unknown): v is JsonObject {
+  return typeof v === "object" && v !== null;
+}
+function get(obj: JsonObject, key: string) {
+  return obj[key];
+}
+function asString(v: unknown, fallback = ""): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  return fallback;
+}
+
+/** 프로필 피드 탭이 최소로 쓰는 형태로 매핑(id, imageUrl) */
+function toProfileFeedItem(v: unknown): FeedItem | null {
+  if (!isObject(v)) return null;
+
+  const id =
+    asString(get(v, "id"), "") ||
+    asString(get(v, "artworkId"), "") ||
+    asString(get(v, "reviewId"), "");
+  if (!id) return null;
+
+  const imageUrlRaw =
+    asString(get(v, "imageUrl"), "") ||
+    asString(get(v, "thumbnailUrl"), "") ||
+    asString(get(v, "src"), "") ||
+    asString(get(v, "fileUrl"), "");
+
+  return {
+    ...(v as any),
+    id,
+    // ✅ FE/src/pages/artworks/detail/utils.ts 의 resolveMediaUrl로 정규화
+    imageUrl: resolveMediaUrl(imageUrlRaw),
+  } as FeedItem;
+}
+
+function normalizeRole(raw: unknown) {
+  const s = String(raw ?? "").trim().toUpperCase();
+  if (s === "ARTIST") return "ARTIST";
+  if (s === "USER") return "USER";
+  if (s === "GENERAL") return "USER";
+
+  const lower = String(raw ?? "").trim().toLowerCase();
+  if (lower === "artist") return "ARTIST";
+  if (lower === "general") return "USER";
+
+  return "USER";
+}
 
 export default function FeedTab() {
   const nav = useNavigate();
-  const { id } = useParams();
-  const { profile } = useOutletContext<ProfileOutletContext>();
 
-  const authUser = useAuthStore((s) => s.user); // { memberUuid, name } | null
-  const rawProfileId = id ?? "";
-  const [tick, setTick] = useState(0);
+  // param 이름 방어(memberUuid / id)
+  const params = useParams() as Record<string, string | undefined>;
+  const memberUuid = params.memberUuid ?? params.id ?? "";
+
+  const { profile } = useOutletContext<ProfileOutletContext>();
+  const authUser = useAuthStore((s) => s.user);
 
   const effectiveProfileId = useMemo(() => {
-    if (!rawProfileId) return "";
-    if (rawProfileId === "me") return authUser?.memberUuid ?? "";
-    return rawProfileId;
-  }, [rawProfileId, authUser?.memberUuid]);
+    const raw = memberUuid ?? "";
+    if (raw === "me") return authUser?.memberUuid ?? "";
+    return raw;
+  }, [memberUuid, authUser?.memberUuid]);
 
-  const mode: LocalMode = useMemo(
-    () => (profile.role === "ARTIST" ? "ARTIST" : "USER"),
-    [profile.role],
+  const isArtist = useMemo(
+    () => normalizeRole((profile as any)?.role) === "ARTIST",
+    [profile],
   );
 
+  const [items, setItems] = useState<FeedItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
-    const unsub = subscribePostsUpdated(() => setTick((t) => t + 1));
-    return () => unsub();
-  }, []);
+    let cancelled = false;
 
-  const items: GridItem[] = useMemo(() => {
-    if (!effectiveProfileId) return [];
+    (async () => {
+      setLoading(true);
+      setError(null);
 
-    const posts = listPostsByAuthor(effectiveProfileId, mode);
+      try {
+        if (!effectiveProfileId) {
+          if (!cancelled) setItems([]);
+          return;
+        }
 
-    return posts
-      .filter(
-        (p) => typeof p.imageUrl === "string" && p.imageUrl.trim().length > 0,
-      )
-      .map((p) => ({
-        id: p.id,
-        imageUrl: p.imageUrl!,
-        createdAt: p.createdAt ?? "",
-      }))
-      .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
-  }, [effectiveProfileId, mode, tick]);
+        const res = isArtist
+          ? await profileApi.getArtistFeed(effectiveProfileId)
+          : await profileApi.getUserFeed(effectiveProfileId);
+
+        const rawItems = Array.isArray(res) ? res : ((res as any)?.items ?? []);
+        const mapped = (rawItems as unknown[])
+          .map(toProfileFeedItem)
+          .filter((x): x is FeedItem => x !== null);
+
+        if (!cancelled) setItems(mapped);
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : "피드 로딩 실패");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveProfileId, isArtist]);
 
   const goDetail = (contentId: string) => {
-    if (mode === "ARTIST") nav(`/artworks/${contentId}`);
-    else nav(`/posts/${contentId}`);
+    if (isArtist) nav(`/artworks/${contentId}`);
+    else nav(`/reviews/${contentId}`);
   };
+
+  if (loading) {
+    return (
+      <div className="tab-container">
+        <div className="tab-empty">Loading...</div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="tab-container">
+        <div className="tab-empty">{error}</div>
+      </div>
+    );
+  }
 
   return (
     <div className="tab-container">
       <div className="tab-grid-3">
-        {items.map((it) => (
-          <button
-            key={it.id}
-            type="button"
-            className="feed-item-btn"
-            onClick={() => goDetail(it.id)}
-          >
-            <img
-              src={it.imageUrl}
-              alt=""
-              className="feed-img"
-              onError={(e) => {
-                e.currentTarget.style.visibility = "hidden";
-              }}
-            />
-          </button>
-        ))}
+        {items.map((it) => {
+          // ✅ 이미 toProfileFeedItem에서 정규화했지만, 혹시 모를 값 대비로 한 번 더 방어
+          const src = resolveMediaUrl((it as any).imageUrl);
+
+          return (
+            <button
+              key={String(it.id)}
+              type="button"
+              className="feed-item-btn"
+              onClick={() => goDetail(String(it.id))}
+            >
+              {src ? (
+                <img
+                  src={src}
+                  alt=""
+                  className="feed-img"
+                  loading="eager" // ✅ lazy 제거/대체
+                  decoding="async"
+                  onError={(e) => {
+                    // “아무것도 없는 것처럼” 안 보이게 확실한 fallback
+                    e.currentTarget.style.display = "none";
+                  }}
+                />
+              ) : (
+                <div className="feed-img-fallback" />
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {items.length === 0 && (

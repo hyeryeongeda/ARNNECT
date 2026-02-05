@@ -1,7 +1,7 @@
 //FE\src\pages\lounge\user\Taste.tsx
 import { Link } from "react-router-dom";
 import "../lounge.css";
-import Radar6, { type RadarItem } from "../../../components/charts/Radar6";
+import Radar6, { type RadarItem } from "../../../shared/ui/charts/Radar6";
 
 type RankItem = { name: string; score: number; hint?: string };
 
@@ -71,8 +71,8 @@ export default function Taste() {
 
   const activitySummary: RankItem[] = [
     { name: "좋아요", score: 27, hint: "최근 30일" },
-    { name: "조회", score: 114, hint: "최근 30일" },
-    { name: "스캔", score: 6, hint: "최근 30일" },
+    { name: "댓글", score: 114, hint: "최근 30일" },
+    { name: "발급티켓", score: 6, hint: "최근 30일" },
   ];
 
   const hasData = topGenres.some((x) => x.value > 0);
