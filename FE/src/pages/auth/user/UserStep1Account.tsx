@@ -118,10 +118,13 @@ export default function Step1Account({
         value={value.phone}
         onChange={(e) => {
           const onlyDigits = e.target.value.replace(/[^0-9]/g, "");
-          onChange({ ...value, phone: onlyDigits });
+          if (onlyDigits.length <= 11) {
+            onChange({ ...value, phone: onlyDigits });
+          }
         }}
         placeholder="01012345678"
         inputMode="numeric"
+        maxLength={11}
       />
 
       {error ? <div className="auth-error">{error}</div> : null}

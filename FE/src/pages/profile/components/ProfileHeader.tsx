@@ -1,3 +1,4 @@
+// FE/src/pages/profile/components/ProfileHeader.tsx
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import "../profile.css";
@@ -34,6 +35,36 @@ function clampFeaturedIds(profile: ProfileModel, max = 3) {
   return Array.from(new Set(ids)).slice(0, max);
 }
 
+// ✅ 동일 매핑(상단 표시용) — public/badges/badges1~9.png
+const ID_TO_NO: Record<string, number> = {
+  review_lv1: 1,
+  review_lv2: 2,
+  review_lv3: 3,
+  ticket_lv1: 4,
+  ticket_lv2: 5,
+  ticket_lv3: 6,
+  social_lv1: 7,
+  social_lv2: 8,
+  social_lv3: 9,
+};
+
+const ID_TO_LABEL: Record<string, string> = {
+  review_lv1: "첫 리뷰",
+  review_lv2: "리뷰러",
+  review_lv3: "리뷰 마스터",
+  ticket_lv1: "첫 티켓",
+  ticket_lv2: "컬렉터",
+  ticket_lv3: "슈퍼 컬렉터",
+  social_lv1: "첫 팔로워",
+  social_lv2: "인기 유저",
+  social_lv3: "인플루언서",
+};
+
+function badgeImageSrc(id: string) {
+  const no = ID_TO_NO[id] ?? 1;
+  return `${import.meta.env.BASE_URL}badges/badges${no}.png`;
+}
+
 export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Props) {
   const navigate = useNavigate();
 
@@ -51,13 +82,25 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
 
   const isArtist = isArtistProfile(profile);
 
+  // ✅ 서버가 내려준 earnedBadges (없으면 [])
   const earnedBadges = useMemo<Badge[]>(() => profile.badges ?? [], [profile.badges]);
+
+  // ✅ 초기 featured ids
   const initialFeaturedIds = useMemo(() => clampFeaturedIds(profile, 3), [profile]);
 
+  // ✅ 상단 표시용: profile.badges가 비어도 featuredBadgeIds 기반으로 fallback label을 만들어 표시
   const featuredBadges = useMemo(() => {
     const ids = clampFeaturedIds(profile, 3);
     const map = new Map((profile.badges ?? []).map((b) => [b.id, b]));
-    return ids.map((id) => map.get(id)).filter(Boolean) as Badge[];
+
+    return ids
+      .map((id) => {
+        const fromServer = map.get(id);
+        if (fromServer) return fromServer;
+        // fallback
+        return { id, label: ID_TO_LABEL[id] ?? id } as Badge;
+      })
+      .filter(Boolean) as Badge[];
   }, [profile]);
 
   const genre = useMemo(() => (isArtist ? (profile as ArtistProfile).genre : undefined), [isArtist, profile]);
@@ -102,27 +145,48 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
     };
   }, [manageOpen]);
 
+  /**
+   * ✅ 팔로우 실시간 반영 핵심 수정
+   * - 낙관 업데이트는 즉시 적용
+   * - follow/unfollow 실패 시에만 롤백
+   * - getProfile 재조회 실패는 무시(낙관 업데이트 유지) → "실시간 반영 안됨" 체감 방지
+   * - busy 중 중복 클릭 방지
+   */
   const toggleFollow = async () => {
+    if (busy) return;
     if (isOwner) return;
     if (!profile.id) return;
 
     const prev = profile;
 
-    const optimistic: ProfileModel = prev.isFollowing
-      ? { ...prev, isFollowing: false, followersCount: Math.max(0, prev.followersCount - 1) }
-      : { ...prev, isFollowing: true, followersCount: prev.followersCount + 1 };
+    const nextIsFollowing = !prev.isFollowing;
+    const nextFollowersCount = nextIsFollowing
+      ? prev.followersCount + 1
+      : Math.max(0, prev.followersCount - 1);
+
+    const optimistic: ProfileModel = {
+      ...prev,
+      isFollowing: nextIsFollowing,
+      followersCount: nextFollowersCount,
+    };
 
     setBusy(true);
     onProfileUpdated(optimistic);
 
     try {
+      // ✅ 1) 서버 토글 (이게 실패하면 롤백)
       if (prev.isFollowing) await profileApi.unfollow(prev.id);
       else await profileApi.follow(prev.id);
 
-      // ✅ 핵심: 서버 값으로 다시 동기화(카운트/상태 확정)
-      const latest = await profileApi.getProfile(prev.id);
-      onProfileUpdated(latest as ProfileModel);
+      // ✅ 2) 재조회는 "베스트 에포트" (실패해도 롤백 금지)
+      try {
+        const latest = await profileApi.getProfile(prev.id);
+        onProfileUpdated(latest as ProfileModel);
+      } catch {
+        // 재조회 실패 → 낙관 업데이트 유지
+      }
     } catch (e) {
+      // follow/unfollow 자체가 실패한 경우만 롤백
       onProfileUpdated(prev);
       alert(e instanceof Error ? e.message : "팔로우 변경 실패");
     } finally {
@@ -131,6 +195,7 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
   };
 
   const submitFanLetter = async (message: string) => {
+    if (busy) return;
     if (!canSendFanLetter) return;
     if (!profile.id) return;
 
@@ -154,15 +219,53 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
 
   const saveProfileFromModal = async (payload: UpdateMyProfilePatch, nextFeaturedIds: string[]) => {
     if (!isOwner) return false;
+    if (busy) return false;
 
+    const prev = profile;
     setBusy(true);
-    try {
-      const updated = await profileApi.updateMyProfile(profile.role, payload);
-      onProfileUpdated(updated as ProfileModel);
 
-      await profileApi.updateFeaturedBadges(profile.role, updated.id, nextFeaturedIds);
+    try {
+      // ✅ 낙관적 업데이트: 서버 응답 전에 UI부터 즉시 업데이트
+      const optimisticProfile: ProfileModel = { ...prev } as ProfileModel;
+
+      // 닉네임 즉시 반영 (name 필드는 화면 표시용)
+      if (payload.nickname) {
+        optimisticProfile.name = payload.nickname;
+        // UserProfile인 경우 nickname도 업데이트
+        if (optimisticProfile.role === "USER") {
+          (optimisticProfile as UserProfile).nickname = payload.nickname;
+        }
+      }
+
+      // 이미지 즉시 반영 (File 객체를 ObjectURL로 변환)
+      if (payload.image && payload.image instanceof File) {
+        const imageUrl = URL.createObjectURL(payload.image);
+        optimisticProfile.imageUrl = imageUrl;
+      }
+
+      // 대표 뱃지 즉시 반영
+      optimisticProfile.featuredBadgeIds = nextFeaturedIds;
+
+      // UI 즉시 업데이트
+      onProfileUpdated(optimisticProfile);
+
+      // 백그라운드로 서버 업데이트 시도
+      await profileApi.updateMyProfile(profile.role, payload);
+      const targetId = profile.id;
+      await profileApi.updateFeaturedBadges(profile.role, targetId, nextFeaturedIds);
+
+      // 서버에서 최신 프로필 재조회 (성공 시에만)
+      try {
+        const latest = await profileApi.getMyProfile();
+        onProfileUpdated({ ...(latest as ProfileModel), featuredBadgeIds: nextFeaturedIds } as ProfileModel);
+      } catch {
+        // 재조회 실패해도 낙관적 업데이트는 유지
+      }
+
       return true;
     } catch (e) {
+      // 서버 요청 실패 시 이전 상태로 롤백
+      onProfileUpdated(prev);
       alert(e instanceof Error ? e.message : "프로필 저장 실패");
       return false;
     } finally {
@@ -195,7 +298,17 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
 
             <div className="profileBadges">
               {featuredBadges.map((b) => (
-                <span key={b.id} className="profileBadge">
+                <span
+                  key={b.id}
+                  className="profileBadge"
+                  style={{ display: "inline-flex", gap: 6, alignItems: "center" }}
+                >
+                  <img
+                    src={badgeImageSrc(b.id)}
+                    alt=""
+                    style={{ width: 16, height: 16, objectFit: "contain" }}
+                    loading="lazy"
+                  />
                   {b.label}
                 </span>
               ))}
@@ -209,23 +322,9 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
             <span>팔로잉 {profile.followingsCount}</span>
           </div>
 
-          <div className="profileBio">
-            {profile.bio ? (
-              <span>{profile.bio}</span>
-            ) : isOwner ? (
-              <span className="profileBioPlaceholder">소개글을 추가해보세요.</span>
-            ) : (
-              <span className="profileBioPlaceholder">소개글이 없습니다.</span>
-            )}
-          </div>
-
           <div className="profileActionRow">
             {isOwner ? (
               <>
-                <button className="profileBtn" onClick={openEdit} type="button">
-                  편집
-                </button>
-
                 <button
                   ref={manageBtnRef}
                   className="profileBtn"
@@ -254,7 +353,12 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
                       로그아웃
                     </button>
 
-                    <button className="profileMenuItem" onClick={() => setManageOpen(false)} role="menuitem" type="button">
+                    <button
+                      className="profileMenuItem"
+                      onClick={() => setManageOpen(false)}
+                      role="menuitem"
+                      type="button"
+                    >
                       닫기
                     </button>
                   </div>

@@ -22,49 +22,35 @@ type Options = {
   backgroundColor?: number;
 
   titleText?: string;
+  artistId?: string | null;
 
   debug?: boolean;
   autoFitIfOff?: boolean;
 
   uiMount?: HTMLElement;
 
+  resetRootTransform?: boolean;
+
   onExitToHall: () => void;
 
-    // ✅ 전시장에서 "작품 상세보기" 눌렀을 때 라우팅은 바깥(React)에서 하게 콜백으로 뺌
   onOpenArtwork?: (artworkId: string | number) => void;
-
+  onOpenArtist?: (artistId: string) => void;
 };
 
 /**
  * ✅ 텍스처 방향 보정 전략
- * - 기본(공통): 회전만 유지(필요 시)
- * - 플립(상하/좌우 뒤집기)은 "필요한 패널에만" 적용
  */
 type TexFix = {
-  rot?: number; // absolute rotation
-  rotAdd?: number; // additional rotation
-  flipX?: boolean; // mirror horizontally
-  flipY?: boolean; // mirror vertically
+  rot?: number;
+  rotAdd?: number;
+  flipX?: boolean;
+  flipY?: boolean;
 };
 
-// ✅ 공통 회전(기존에 패널이 90도 돌아가야 맞았던 상태라면 유지)
-const DEFAULT_TEX_FIX: TexFix = {
-  rot: Math.PI / 2,
-};
+const DEFAULT_TEX_FIX: TexFix = { rot: Math.PI / 2 };
 
-// ✅ 패널별 예외(여기만 만지면 됨)
 const PANEL_TEX_FIX: Record<string, TexFix> = {
-  // EX_PANEL_2만 좌우/상하 뒤집힘 증상 → 180도 추가 회전으로 상쇄(대개 이게 정답)
-  EX_PANEL_2: { rot: -Math.PI / 2,  flipY: true },
-
-  // 만약 EX_PANEL_2가 여전히 상하만 뒤집히면 → 아래로 바꿔서 테스트
-  // EX_PANEL_2: { flipY: true },
-
-  // 좌우만 뒤집히면
-  // EX_PANEL_2: { flipX: true },
-
-  // 좌우+상하(=flipX+flipY)
-  // EX_PANEL_2: { flipX: false, flipY: true },
+  EX_PANEL_2: { rot: -Math.PI / 2, flipY: true },
 };
 
 function applyTexFix(tex: THREE.Texture, panelName: string, debug?: boolean) {
@@ -77,14 +63,12 @@ function applyTexFix(tex: THREE.Texture, panelName: string, debug?: boolean) {
   const flipY = !!fix.flipY;
 
   if (flipX || flipY) {
-    // ✅ flip은 RepeatWrapping + negative repeat로 처리
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
 
     tex.repeat.set(flipX ? -1 : 1, flipY ? -1 : 1);
     tex.offset.set(flipX ? 1 : 0, flipY ? 1 : 0);
   } else {
-    // ✅ 기본은 뒤집지 않음
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
 
@@ -107,16 +91,20 @@ function applyTexFix(tex: THREE.Texture, panelName: string, debug?: boolean) {
 export async function mountExhibitRoom(
   canvas: HTMLCanvasElement,
   opts: Options
-): Promise<{ destroy: () => void; goTo: (i: number, dur?: number) => void; getIndex: () => number }> {
+): Promise<{
+  destroy: () => void;
+  goTo: (i: number, dur?: number) => void;
+  getIndex: () => number;
+  strafeLeft: (dist?: number) => void;
+  strafeRight: (dist?: number) => void;
+}> {
   const debug = opts.debug ?? true;
   const autoFitIfOff = opts.autoFitIfOff ?? true;
 
   const uiMount = opts.uiMount ?? document.body;
 
-  // ===== lifecycle guard =====
   let alive = true;
 
-  // ===== UI scope helpers =====
   const UI_SCOPE = "exhibitRoom";
   function markUi<T extends HTMLElement>(el: T): T {
     el.dataset.museumUi = "1";
@@ -130,6 +118,19 @@ export async function mountExhibitRoom(
     return el;
   }
 
+  function toast(msg: string, ms = 1200) {
+    const el = mountEl(document.createElement("div"));
+    el.style.cssText =
+      "position:fixed;left:50%;top:18px;transform:translateX(-50%);" +
+      "z-index:100000;padding:10px 14px;border-radius:999px;" +
+      "background:rgba(0,0,0,0.55);backdrop-filter:blur(10px);" +
+      "color:rgba(255,255,255,0.92);font-family:ui-sans-serif,system-ui;" +
+      "font-size:13px;letter-spacing:0.02em;pointer-events:none;" +
+      "box-shadow:0 10px 30px rgba(0,0,0,0.35);";
+    el.textContent = msg;
+    setTimeout(() => el.remove(), ms);
+  }
+
   const getSize = () => {
     const w = canvas.clientWidth || window.innerWidth;
     const h = canvas.clientHeight || window.innerHeight;
@@ -138,7 +139,6 @@ export async function mountExhibitRoom(
 
   console.log("[exhibit] mountExhibitRoom entered", { glbUrl: opts.glbUrl, debug });
 
-  // (debug용) GLB content-type 체크 — 필요 없으면 지워도 됨
   if (debug) {
     fetch(opts.glbUrl, { cache: "no-store" })
       .then((r) => console.log("[glb check]", r.status, r.headers.get("content-type"), opts.glbUrl))
@@ -169,7 +169,6 @@ export async function mountExhibitRoom(
   scene.background = new THREE.Color(bgColor);
   scene.fog = null;
 
-  // 환경맵(기본 off)
   const useEnv = false;
   let pmrem: THREE.PMREMGenerator | null = null;
   let envTex: THREE.Texture | null = null;
@@ -239,8 +238,7 @@ export async function mountExhibitRoom(
   applyPoseInstant(index);
 
   /* ===== Lights ===== */
-  const ambient = new THREE.AmbientLight(0xdfe8ff, 1.0);
-  scene.add(ambient);
+  scene.add(new THREE.AmbientLight(0xdfe8ff, 1.0));
 
   const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x2a2a2a, 1.1);
   hemi.position.set(0, 50, 0);
@@ -264,21 +262,57 @@ export async function mountExhibitRoom(
   window.addEventListener("resize", onResize);
 
   /* ===== UI ===== */
-  const top = mountEl(document.createElement("div"));
-  top.style.cssText =
-    "position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99999;" +
+  const hasArtistLink = !!(opts.artistId && opts.onOpenArtist);
+
+  // ─────────────────────────────────────────────────────────────
+  // 좌측 하단: 전시 타이틀 + (선택) 아티스트 라인
+  // ─────────────────────────────────────────────────────────────
+  const topWrap = mountEl(document.createElement("div"));
+  topWrap.style.cssText =
+    "position:fixed;left:24px;bottom:24px;z-index:99999;" +
+    "display:flex;flex-direction:column;align-items:flex-start;gap:6px;" +
+    "text-shadow:0 6px 18px rgba(0,0,0,0.55);" +
+    "pointer-events:none;";
+
+  const titleEl = document.createElement("div");
+  titleEl.style.cssText =
     "font-family:'MuseumClassic','Noto Sans KR',system-ui,sans-serif;" +
-    "color:rgba(255,255,255,0.92);font-size:16px;letter-spacing:0.02em;" +
-    "text-shadow:0 6px 18px rgba(0,0,0,0.55);pointer-events:none;";
-  top.textContent = opts.titleText ?? "EXHIBIT";
+    "color:rgba(255,255,255,0.96);" +
+    "font-size:28px;font-weight:800;letter-spacing:0.02em;" +
+    "line-height:1.0;";
+  titleEl.textContent = (opts.titleText ?? "EXHIBIT").trim();
 
-  const viewLabel = mountEl(document.createElement("div"));
-  viewLabel.style.cssText =
-    "position:fixed;left:50%;top:48px;transform:translateX(-50%);z-index:99999;" +
-    "font-family:monospace;color:rgba(255,255,255,0.75);font-size:12px;" +
-    "letter-spacing:0.08em;text-shadow:0 4px 14px rgba(0,0,0,0.55);pointer-events:none;";
-  viewLabel.textContent = points.length ? `VIEWPOINT ${index}` : `VIEWPOINT -`;
+  topWrap.appendChild(titleEl);
 
+  // 아티스트 버튼(있으면 클릭 가능)
+  let artistBtn: HTMLButtonElement | null = null;
+  if (hasArtistLink) {
+    artistBtn = document.createElement("button");
+    artistBtn.type = "button";
+    artistBtn.style.cssText =
+      "pointer-events:auto;cursor:pointer;background:rgba(0,0,0,0.25);" +
+      "border:1px solid rgba(255,255,255,0.22);" +
+      "padding:6px 12px;border-radius:999px;" +
+      "backdrop-filter:blur(8px);" +
+      "font-family:'MuseumClassic','Noto Sans KR',system-ui,sans-serif;" +
+      "color:rgba(255,255,255,0.90);" +
+      "font-size:13px;font-weight:800;letter-spacing:0.04em;" +
+      "transition:transform .12s, background .18s, border-color .18s;";
+
+    artistBtn.textContent = "작가 프로필 바로가기";
+
+    artistBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (opts.artistId && opts.onOpenArtist) opts.onOpenArtist(opts.artistId);
+    });
+    artistBtn.addEventListener("pointerdown", (e) => e.stopPropagation(), { capture: true });
+    topWrap.appendChild(artistBtn);
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // 좌측 상단: Back 버튼 유지
+  // ─────────────────────────────────────────────────────────────
   const back = mountEl(document.createElement("button"), true);
   back.type = "button";
   back.textContent = "← 홀로 돌아가기";
@@ -289,11 +323,75 @@ export async function mountExhibitRoom(
     "color:rgba(255,255,255,0.92);font-family:'MuseumClassic','Noto Sans KR',system-ui,sans-serif;" +
     "font-size:14px;font-weight:800;cursor:pointer;" +
     "pointer-events:auto;touch-action:manipulation;";
+  back.addEventListener("pointerdown", (e: PointerEvent) => e.stopPropagation(), { capture: true });
 
-  // 전파만 차단
-  const onBackPtrDown = (e: PointerEvent) => e.stopPropagation();
-  back.addEventListener("pointerdown", onBackPtrDown, { capture: true });
+  // ─────────────────────────────────────────────────────────────
+  // 중앙 하단: 미니멀 진행 바 + 좌/우 버튼
+  // ─────────────────────────────────────────────────────────────
+  const navWrap = mountEl(document.createElement("div"), true);
+  navWrap.style.cssText =
+    "position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:99999;" +
+    "display:flex;align-items:center;gap:20px;" +
+    "pointer-events:auto;touch-action:manipulation;";
 
+  function makeNavBtn(label: string) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.style.cssText =
+      "background:transparent;border:none;color:rgba(255,255,255,0.92);" +
+      "font-size:20px;cursor:pointer;opacity:0.3;" +
+      "transition:opacity 0.2s;padding:8px;";
+    b.addEventListener("pointerdown", (e) => e.stopPropagation(), { capture: true });
+    b.addEventListener("mouseenter", () => (b.style.opacity = "1"));
+    b.addEventListener("mouseleave", () => (b.style.opacity = "0.3"));
+    return b;
+  }
+
+  const btnPrev = makeNavBtn("◀");
+  const btnNext = makeNavBtn("▶");
+
+  // 진행 바 컨테이너
+  const progressBar = document.createElement("div");
+  progressBar.style.cssText =
+    "width:200px;height:2px;background:rgba(255,255,255,0.2);position:relative;";
+
+  // 진행 상태
+  const progressFill = document.createElement("div");
+  progressFill.style.cssText =
+    "height:100%;background:#fff;transition:width 0.3s ease;width:0%;";
+
+  progressBar.appendChild(progressFill);
+  navWrap.append(btnPrev, progressBar, btnNext);
+
+  // ✅ 한 군데서 UI 갱신하도록 통일
+  function syncViewUI(i: number) {
+    if (points.length > 0) {
+      const progress = ((i + 1) / points.length) * 100;
+      progressFill.style.width = `${progress}%`;
+    }
+  }
+
+  // 버튼 동작
+  btnPrev.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!points.length || fpsEnabled) return;
+    goTo(index - 1, 0.85, -1);
+    syncViewUI(index);
+  });
+
+  btnNext.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!points.length || fpsEnabled) return;
+    goTo(index + 1, 0.85, 1);
+    syncViewUI(index);
+  });
+
+  // ─────────────────────────────────────────────────────────────
+  // 로딩 오버레이 (기존 유지)
+  // ─────────────────────────────────────────────────────────────
   const loading = mountEl(document.createElement("div"), true);
   loading.style.cssText =
     "position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:99998;" +
@@ -301,14 +399,19 @@ export async function mountExhibitRoom(
     "font-family:ui-sans-serif,system-ui;color:rgba(255,255,255,0.92);" +
     "font-size:14px;letter-spacing:0.06em;" +
     "pointer-events:auto;";
+
+
   loading.textContent = "LOADING GALLERY…";
 
-  /* ===== FPS (PointerLockControls) ===== */
+  /* ===== FPS ===== */
   const clock = new THREE.Clock();
   const fps = new PointerLockControls(camera, renderer.domElement);
 
   const eyeY = 1.6;
-  const speed = 3.2;
+  let speed = 30;
+  const SPEED_MIN = 5;
+  const SPEED_MAX = 100;
+  const SPEED_STEP = 5;
   let fpsEnabled = false;
   const move = { f: false, b: false, l: false, r: false };
   const tmpDir = new THREE.Vector3();
@@ -320,7 +423,7 @@ export async function mountExhibitRoom(
     "background:rgba(0,0,0,0.35);backdrop-filter:blur(8px);" +
     "color:rgba(255,255,255,0.85);font-family:monospace;font-size:12px;" +
     "letter-spacing:0.08em;display:none;pointer-events:none;";
-  fpsLabel.textContent = "FPS: ON (WASD / ESC)";
+  fpsLabel.textContent = `FPS: ON (WASD / ESC) | Speed: ${speed} (+/-)`;
 
   const setFps = (on: boolean) => {
     fpsEnabled = on;
@@ -369,12 +472,79 @@ export async function mountExhibitRoom(
     return hits.length ? (hits[0].object as THREE.Mesh) : null;
   }
 
+  /* ===== Destroy (먼저 선언: 모달에서 destroy 호출할 거라) ===== */
+  const destroy = () => {
+    if (!alive) return;
+    alive = false;
+
+    cancelAnimationFrame(raf);
+    if (activeTween) activeTween.kill();
+
+    window.removeEventListener("resize", onResize);
+    window.removeEventListener("keydown", onKeyDown as any);
+    window.removeEventListener("keyup", onKeyUp as any);
+
+    renderer.domElement.removeEventListener("click", onCanvasClick);
+    renderer.domElement.removeEventListener("pointerdown", onCanvasPointerDown);
+    renderer.domElement.removeEventListener("pointermove", onCanvasPointerMove);
+
+    fps.removeEventListener("unlock", onFpsUnlock);
+    if (fps.isLocked) fps.unlock();
+    (document as any).exitPointerLock?.();
+
+    renderer.domElement.style.cursor = "";
+
+    uiMount.querySelector("#exhibit-art-modal")?.remove();
+    uiMount.querySelectorAll(`[data-museum-ui="1"][data-museum-ui-scope="${UI_SCOPE}"]`).forEach((n) => n.remove());
+
+    if (glbRoot) {
+      const disposedTex = new Set<THREE.Texture>();
+      const disposedMat = new Set<THREE.Material>();
+      const disposedGeo = new Set<THREE.BufferGeometry>();
+
+      glbRoot.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+
+        const geo = m.geometry as THREE.BufferGeometry | undefined;
+        if (geo && !disposedGeo.has(geo)) {
+          disposedGeo.add(geo);
+          geo.dispose();
+        }
+
+        const matAny = m.material as any;
+        const mats: THREE.Material[] = Array.isArray(matAny) ? matAny : matAny ? [matAny] : [];
+        for (const mat of mats) {
+          if (!mat || disposedMat.has(mat)) continue;
+          disposedMat.add(mat);
+          disposeMaterialAndTextures(mat, disposedTex);
+        }
+      });
+    }
+    glbRoot = null;
+
+    for (const t of loadedPanelTextures) {
+      try {
+        t.dispose();
+      } catch {}
+    }
+    loadedPanelTextures.clear();
+
+    envTex?.dispose?.();
+    pmrem?.dispose?.();
+    envTex = null;
+    pmrem = null;
+
+    renderer.dispose();
+  };
+
   function showArtDetailModal(mesh: THREE.Mesh) {
     if (uiMount.querySelector("#exhibit-art-modal")) return;
 
     const title = mesh.userData.__title ?? "작품";
     const panelName = mesh.userData.__panelName ?? "";
     const imageUrl = mesh.userData.__imageUrl ?? "";
+    const artworkId = mesh.userData.__artworkId as string | number | undefined;
 
     if (fpsEnabled) setFps(false);
     if (fps.isLocked) fps.unlock();
@@ -417,32 +587,40 @@ export async function mountExhibitRoom(
 
     const detailBtn = document.createElement("button");
     detailBtn.type = "button";
+    detailBtn.textContent = "작품 상세보기";
     detailBtn.style.cssText =
       "background:#333;color:#fff;border:none;border-radius:8px;padding:10px 28px;font-size:14px;cursor:pointer;font-family:inherit;";
-    detailBtn.textContent = "작품 상세보기";
-    // detailBtn.addEventListener("click", (e) => {
-    //   e.preventDefault();
-    //   e.stopPropagation();
-    //   console.log("[exhibit] detail clicked:", { title, panelName, imageUrl });
-    //   overlay.remove();
-    // });
+
+    // ✅ artworkId 없으면 버튼 비활성 (여기가 지금 너 상황일 가능성 매우 큼)
+    if (artworkId === undefined || artworkId === null || String(artworkId).trim() === "") {
+      detailBtn.disabled = true;
+      detailBtn.style.opacity = "0.45";
+      detailBtn.style.cursor = "not-allowed";
+      detailBtn.title = "artworkId가 없어서 상세보기로 이동할 수 없습니다.";
+    }
 
     detailBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
 
-      const artworkId = mesh.userData.__artworkId;
+      if (artworkId === undefined || artworkId === null || String(artworkId).trim() === "") {
+        console.warn("[exhibit] missing artworkId:", { panelName, title, imageUrl, artworkId });
+        toast("artworkId가 없어서 이동 불가 (콘솔 확인)");
+        return;
+      }
+      if (!opts.onOpenArtwork) {
+        console.warn("[exhibit] opts.onOpenArtwork is missing");
+        toast("onOpenArtwork 콜백이 없음 (React 연결 필요)");
+        return;
+      }
 
-      console.log("[exhibit] detail clicked:", { artworkId, title, panelName, imageUrl });
-
+      console.log("[exhibit] open artwork:", artworkId);
       overlay.remove();
 
-      // ✅ React 라우팅은 exhibitRoom이 직접 못하니까 콜백으로 넘김
-      if (artworkId !== undefined && opts.onOpenArtwork) {
-        opts.onOpenArtwork(artworkId);
-      }
+      // ✅ 여기 핵심: 라우팅 전에 3D를 확실히 종료해야 라우트가 깔끔히 전환됨
+      destroy();
+      opts.onOpenArtwork(artworkId);
     });
-
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -499,7 +677,7 @@ export async function mountExhibitRoom(
       if (dist < CLOSE_THRESHOLD) showArtDetailModal(hit);
       else {
         goTo(vpIdx, 0.85);
-        viewLabel.textContent = `VIEWPOINT ${vpIdx}`;
+        syncViewUI(vpIdx);
       }
     }
   };
@@ -521,9 +699,8 @@ export async function mountExhibitRoom(
   const loader = new GLTFLoader();
   let glbRoot: THREE.Object3D | null = null;
 
-  // ✅ 패널 텍스처/재질 dispose를 위해 추적
   const loadedPanelTextures = new Set<THREE.Texture>();
-  const replacedMaterialCandidates = new Set<THREE.Material>(); // 패널에 원래 붙어있던 재질 후보
+  const replacedMaterialCandidates = new Set<THREE.Material>();
 
   const loadOk = await new Promise<boolean>((resolve) => {
     loader.load(
@@ -533,6 +710,14 @@ export async function mountExhibitRoom(
 
         try {
           glbRoot = gltf.scene;
+
+          if (opts.resetRootTransform && glbRoot) {
+            glbRoot.position.set(0, 0, 0);
+            glbRoot.rotation.set(0, 0, 0);
+            glbRoot.scale.set(1, 1, 1);
+            glbRoot.updateMatrixWorld(true);
+          }
+
           scene.add(glbRoot);
 
           if (debug) {
@@ -561,7 +746,6 @@ export async function mountExhibitRoom(
             }
           }
 
-          // 바닥 무광 블랙 (가능하면 "기존 재질 수정"으로 처리)
           glbRoot.traverse((o: THREE.Object3D) => {
             if (!(o as any).isMesh) return;
             const n = (o.name ?? "").toLowerCase();
@@ -577,12 +761,12 @@ export async function mountExhibitRoom(
               if (m) m.side = THREE.DoubleSide;
               if (m) m.needsUpdate = true;
             }
-
-            if (debug) console.log("[exhibit] floor darkened:", o.name);
           });
 
           if (opts.panelItems?.length) {
             const texLoader = new THREE.TextureLoader();
+            texLoader.setCrossOrigin("anonymous");
+
             let attached = 0;
             const missing: string[] = [];
 
@@ -616,7 +800,6 @@ export async function mountExhibitRoom(
                 continue;
               }
 
-              // 교체 전 재질 후보 추적 (나중에 "사용 안 하면" 안전하게 dispose)
               const oldMat = mesh.material as any;
               if (Array.isArray(oldMat)) oldMat.forEach((m) => m && replacedMaterialCandidates.add(m));
               else if (oldMat) replacedMaterialCandidates.add(oldMat);
@@ -626,14 +809,12 @@ export async function mountExhibitRoom(
                 if (!alive) return resolve(false);
 
                 tex.colorSpace = THREE.SRGBColorSpace;
-                tex.flipY = false; // ✅ glTF UV 기준
+                tex.flipY = false;
 
-                // ✅ 여기서만 방향 보정
                 applyTexFix(tex, item.panelName, debug);
 
                 loadedPanelTextures.add(tex);
 
-                // 패널은 map이 달라야 하니 "패널별 material"로 교체하는 게 안전
                 mesh.material = new THREE.MeshStandardMaterial({
                   map: tex,
                   roughness: 0.9,
@@ -641,13 +822,21 @@ export async function mountExhibitRoom(
                   side: THREE.DoubleSide,
                 });
 
+                // ✅ 여기 핵심: artworkId를 그대로 박아둔다
                 mesh.userData.__panelName = item.panelName;
                 mesh.userData.__title = item.title;
                 mesh.userData.__imageUrl = item.imageUrl;
-                mesh.userData.__artworkId = (item as any).artworkId ?? (item as any).id;
+                mesh.userData.__artworkId = item.artworkId; // ✅ 타입에서 가져옴
+
+                if (debug) {
+                  console.log("[exhibit] bind userData", item.panelName, {
+                    artworkId: item.artworkId,
+                    title: item.title,
+                    imageUrl: item.imageUrl,
+                  });
+                }
 
                 clickableArtMeshes.push(mesh);
-
                 attached++;
               } catch (e) {
                 if (debug) console.warn("[exhibit] texture load failed:", item.panelName, e);
@@ -655,7 +844,6 @@ export async function mountExhibitRoom(
               }
             }
 
-            // ✅ 교체된 "원래 재질" 중, glbRoot에서 더 이상 쓰지 않는 건 정리 (안전 체크)
             if (glbRoot && replacedMaterialCandidates.size) {
               const inUse = new Set<THREE.Material>();
               glbRoot.traverse((o) => {
@@ -699,7 +887,7 @@ export async function mountExhibitRoom(
   });
 
   if (!loadOk) {
-    // 실패해도 루프는 돌릴 수 있지만, 보통은 여기서 더 강하게 끊어도 됨.
+    if (debug) console.warn("[exhibit] loadOk=false");
   }
 
   /* ===== Render loop ===== */
@@ -740,47 +928,22 @@ export async function mountExhibitRoom(
       return;
     }
 
-    if (e.code === "KeyC") {
-      console.log("[exhibit] camera", { pos: camera.position.toArray(), target: lookTarget.toArray(), fov: camera.fov });
-      return;
-    }
-    if (e.code === "KeyB" && glbRoot) {
-      const box = new THREE.Box3().setFromObject(glbRoot);
-      console.log("[exhibit] bbox", {
-        center: box.getCenter(new THREE.Vector3()).toArray(),
-        size: box.getSize(new THREE.Vector3()).toArray(),
-      });
-      return;
-    }
-    if (e.code === "KeyG" && glbRoot) {
-      const box = new THREE.Box3().setFromObject(glbRoot);
-      fitCameraToBox(camera, box);
-      lookTarget.copy(box.getCenter(new THREE.Vector3()));
-      camera.lookAt(lookTarget);
-      camera.updateMatrixWorld(true);
-      console.log("[exhibit] fitCameraToBox");
-      return;
-    }
-
     if (fpsEnabled) {
-      if (e.code === "KeyW") {
+      if (e.code === "KeyW") { e.preventDefault(); move.f = true; return; }
+      if (e.code === "KeyS") { e.preventDefault(); move.b = true; return; }
+      if (e.code === "KeyA") { e.preventDefault(); move.l = true; return; }
+      if (e.code === "KeyD") { e.preventDefault(); move.r = true; return; }
+
+      if (e.code === "Equal" || e.code === "NumpadAdd") {
         e.preventDefault();
-        move.f = true;
+        speed = Math.min(speed + SPEED_STEP, SPEED_MAX);
+        fpsLabel.textContent = `FPS: ON (WASD / ESC) | Speed: ${speed} (+/-)`;
         return;
       }
-      if (e.code === "KeyS") {
+      if (e.code === "Minus" || e.code === "NumpadSubtract") {
         e.preventDefault();
-        move.b = true;
-        return;
-      }
-      if (e.code === "KeyA") {
-        e.preventDefault();
-        move.l = true;
-        return;
-      }
-      if (e.code === "KeyD") {
-        e.preventDefault();
-        move.r = true;
+        speed = Math.max(speed - SPEED_STEP, SPEED_MIN);
+        fpsLabel.textContent = `FPS: ON (WASD / ESC) | Speed: ${speed} (+/-)`;
         return;
       }
 
@@ -795,11 +958,11 @@ export async function mountExhibitRoom(
     if (e.code === "ArrowRight") {
       e.preventDefault();
       goTo(index + 1, 0.85, 1);
-      viewLabel.textContent = `VIEWPOINT ${index}`;
+      syncViewUI(index);
     } else if (e.code === "ArrowLeft") {
       e.preventDefault();
       goTo(index - 1, 0.85, -1);
-      viewLabel.textContent = `VIEWPOINT ${index}`;
+      syncViewUI(index);
     }
   };
 
@@ -815,77 +978,6 @@ export async function mountExhibitRoom(
   window.addEventListener("keydown", onKeyDown, { passive: false });
   window.addEventListener("keyup", onKeyUp, { passive: false });
 
-  /* ===== Destroy ===== */
-  const destroy = () => {
-    if (!alive) return;
-    alive = false;
-
-    cancelAnimationFrame(raf);
-    if (activeTween) activeTween.kill();
-
-    window.removeEventListener("resize", onResize);
-    window.removeEventListener("keydown", onKeyDown as any);
-    window.removeEventListener("keyup", onKeyUp as any);
-
-    renderer.domElement.removeEventListener("click", onCanvasClick);
-    renderer.domElement.removeEventListener("pointerdown", onCanvasPointerDown);
-    renderer.domElement.removeEventListener("pointermove", onCanvasPointerMove);
-
-    fps.removeEventListener("unlock", onFpsUnlock);
-    if (fps.isLocked) fps.unlock();
-    (document as any).exitPointerLock?.();
-
-    renderer.domElement.style.cursor = "";
-
-    // 모달 제거 (uiMount 기준)
-    uiMount.querySelector("#exhibit-art-modal")?.remove();
-
-    // 표식 기반 UI 싹 제거
-    uiMount.querySelectorAll(`[data-museum-ui="1"][data-museum-ui-scope="${UI_SCOPE}"]`).forEach((n) => n.remove());
-
-    // GLB 리소스 정리 (geometry/material + material이 참조하는 텍스처까지)
-    if (glbRoot) {
-      const disposedTex = new Set<THREE.Texture>();
-      const disposedMat = new Set<THREE.Material>();
-      const disposedGeo = new Set<THREE.BufferGeometry>();
-
-      glbRoot.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
-
-        const geo = m.geometry as THREE.BufferGeometry | undefined;
-        if (geo && !disposedGeo.has(geo)) {
-          disposedGeo.add(geo);
-          geo.dispose();
-        }
-
-        const matAny = m.material as any;
-        const mats: THREE.Material[] = Array.isArray(matAny) ? matAny : matAny ? [matAny] : [];
-        for (const mat of mats) {
-          if (!mat || disposedMat.has(mat)) continue;
-          disposedMat.add(mat);
-          disposeMaterialAndTextures(mat, disposedTex);
-        }
-      });
-    }
-    glbRoot = null;
-
-    // 패널 텍스처 추적분도 확실히 dispose (중복 dispose 방지용 Set이니 안전)
-    for (const t of loadedPanelTextures) {
-      try {
-        t.dispose();
-      } catch {}
-    }
-    loadedPanelTextures.clear();
-
-    envTex?.dispose?.();
-    pmrem?.dispose?.();
-    envTex = null;
-    pmrem = null;
-
-    renderer.dispose();
-  };
-
   // back click
   let exiting = false;
   const onBackClick = (e: MouseEvent) => {
@@ -898,7 +990,30 @@ export async function mountExhibitRoom(
   };
   back.addEventListener("click", onBackClick, { capture: true });
 
-  return { destroy, goTo, getIndex: () => index };
+  // ✅ strafe
+  const STRAFE_DIST = 1.5;
+
+  const strafeLeft = (dist = STRAFE_DIST) => {
+    if (!alive) return;
+    const right = new THREE.Vector3();
+    camera.getWorldDirection(tmpDir);
+    right.crossVectors(tmpDir, camera.up).normalize();
+    camera.position.addScaledVector(right, -dist);
+    lookTarget.addScaledVector(right, -dist);
+    camera.updateMatrixWorld(true);
+  };
+
+  const strafeRight = (dist = STRAFE_DIST) => {
+    if (!alive) return;
+    const right = new THREE.Vector3();
+    camera.getWorldDirection(tmpDir);
+    right.crossVectors(tmpDir, camera.up).normalize();
+    camera.position.addScaledVector(right, dist);
+    lookTarget.addScaledVector(right, dist);
+    camera.updateMatrixWorld(true);
+  };
+
+  return { destroy, goTo, getIndex: () => index, strafeLeft, strafeRight };
 }
 
 function clampInt(v: number, a: number, b: number) {
@@ -923,7 +1038,6 @@ function fitCameraToBox(camera: THREE.PerspectiveCamera, box: THREE.Box3) {
   camera.updateMatrixWorld(true);
 }
 
-/** material.dispose()만으로는 텍스처가 안 내려가서 직접 처리 */
 function disposeMaterialAndTextures(mat: THREE.Material, disposedTex: Set<THREE.Texture>) {
   const m: any = mat;
 

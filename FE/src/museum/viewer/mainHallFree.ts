@@ -145,14 +145,12 @@ export function mountMainHallFree(canvas: HTMLCanvasElement, opts: Options = {})
   overlay.style.opacity = "0";
   overlay.style.transition = "opacity 180ms ease";
   overlay.textContent = "NAV 0";
+  overlay.style.display = "none";
   mountEl(overlay, false);
 
   let overlayTimer: number | null = null;
   function flashOverlay(text: string) {
-    overlay.textContent = text;
-    overlay.style.opacity = "1";
-    if (overlayTimer) window.clearTimeout(overlayTimer);
-    overlayTimer = window.setTimeout(() => (overlay.style.opacity = "0"), 750);
+    return;
   }
 
   function showSpeedIndicator() {
@@ -351,10 +349,10 @@ export function mountMainHallFree(canvas: HTMLCanvasElement, opts: Options = {})
   let lastT = performance.now();
 
   // 속도 조절 (-/+ 키로 조절 가능)
-  const SPEED_MIN = 3.0;
-  const SPEED_MAX = 25.0;
+  const SPEED_MIN = 20.0;
+  const SPEED_MAX = 40.0;
   const SPEED_STEP = 2.0;
-  let freeSpeed = 9.5;
+  let freeSpeed = 30.0;
   const FREE_MOVE_SLOW_RATIO = 0.35;  // Ctrl 누르면 35% 속도
 
   // 점프 관련
@@ -595,6 +593,44 @@ export function mountMainHallFree(canvas: HTMLCanvasElement, opts: Options = {})
       }
     });
   }
+  function makePlaceholderDataUrl(label: string, w = 768, h = 768) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d");
+  if (!ctx) return "";
+
+  ctx.fillStyle = "#111318";
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = "rgba(255,255,255,0.15)";
+  ctx.lineWidth = Math.max(6, Math.floor(w * 0.01));
+  ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, w - ctx.lineWidth, h - ctx.lineWidth);
+
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `700 ${Math.floor(w * 0.07)}px ui-sans-serif, system-ui, -apple-system`;
+  ctx.fillText(label, w / 2, h / 2);
+
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  ctx.font = `500 ${Math.floor(w * 0.035)}px ui-sans-serif, system-ui, -apple-system`;
+  ctx.fillText("ARNNECT", w / 2, h / 2 + Math.floor(h * 0.1));
+
+  return c.toDataURL("image/png");
+}
+
+function resolveNewArtistImageUrl(r: any) {
+  const imageUrl = typeof r?.imageUrl === "string" ? r.imageUrl.trim() : "";
+  if (imageUrl) return buildNewArtistImageUrl(imageUrl) || "";
+
+  const saved = typeof r?.savedImageName === "string" ? r.savedImageName.trim() : "" ;
+  if (saved) return buildNewArtistImageUrl(saved) || "";
+
+  return "";
+}
+
+
 
   // ========= NEW: 신진예술인 6명 → ART_1~ART_6 랜덤 배치 =========
   const ANCHORS = [
@@ -606,14 +642,16 @@ export function mountMainHallFree(canvas: HTMLCanvasElement, opts: Options = {})
     { anchorName: "ART_6", nameAnchor: "ART_6_NAME" },
   ] as const;
 
-  const DEFAULT_ART_ITEMS: ArtworkItem[] = [
-    { id: 1, artistId: "1", anchorName: "ART_1", nameAnchor: "ART_1_NAME", artist: "최수원", artworkTitle: "artworkTitle", imageUrl: `${import.meta.env.BASE_URL}art/a1.jpg` },
-    { id: 2, artistId: "2", anchorName: "ART_2", nameAnchor: "ART_2_NAME", artist: "김민성", artworkTitle: "artworkTitle", imageUrl: `${import.meta.env.BASE_URL}art/a2.jpg` },
-    { id: 3, artistId: "3", anchorName: "ART_3", nameAnchor: "ART_3_NAME", artist: "이수진", artworkTitle: "artworkTitle", imageUrl: `${import.meta.env.BASE_URL}art/a3.jpg` },
-    { id: 4, artistId: "4", anchorName: "ART_4", nameAnchor: "ART_4_NAME", artist: "김지윤", artworkTitle: "artworkTitle", imageUrl: `${import.meta.env.BASE_URL}art/a4.jpg` },
-    { id: 5, artistId: "5", anchorName: "ART_5", nameAnchor: "ART_5_NAME", artist: "김채아", artworkTitle: "artworkTitle", imageUrl: `${import.meta.env.BASE_URL}art/a5.jpg` },
-    { id: 6, artistId: "6", anchorName: "ART_6", nameAnchor: "ART_6_NAME", artist: "김혜령", artworkTitle: "artworkTitle", imageUrl: `${import.meta.env.BASE_URL}art/a6.jpg` },
-  ];
+  const DEFAULT_ART_ITEMS: ArtworkItem[] = ANCHORS.map((a, i) => ({
+  id: -1,
+  artistId: "fallback",
+  anchorName: a.anchorName,
+  nameAnchor: a.nameAnchor,
+  artist: "작가",
+  artworkTitle: `EMPTY ${i + 1}`,
+  imageUrl: makePlaceholderDataUrl(`EMPTY ${i + 1}`), // ✅ a1.jpg 제거
+}));
+
 
   function shuffle<T>(arr: T[]) {
     const a = arr.slice();
@@ -624,34 +662,6 @@ export function mountMainHallFree(canvas: HTMLCanvasElement, opts: Options = {})
     return a;
   }
 
-  function resolveAccessToken(): string | null {
-    // 1) opts에서 직접 주입된 토큰
-    if (opts.accessToken) {
-      console.log("[mainHallFree] ✅ accessToken from opts (직접 주입)");
-      return opts.accessToken;
-    }
-    // 2) getter 함수
-    if (typeof opts.getAccessToken === "function") {
-      const t = opts.getAccessToken() ?? null;
-      console.log("[mainHallFree] accessToken from getter:", t ? "있음" : "없음");
-      return t;
-    }
-
-    // 3) fallback: zustand storage 키에서 직접 꺼내기
-    try {
-      const raw = localStorage.getItem("arnnect_auth") || sessionStorage.getItem("arnnect_auth_ss");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.token) {
-          console.log("[mainHallFree] ✅ accessToken from storage fallback (arnnect_auth)");
-          return parsed.token;
-        }
-      }
-    } catch {}
-
-    console.warn("[mainHallFree] ⚠️ accessToken을 찾을 수 없음! → DEFAULT_ART_ITEMS 사용됨");
-    return null;
-  }
 
   // ✅ 토큰 제거 버전
   async function loadNewArtistItems(): Promise<ArtworkItem[]> {
@@ -674,16 +684,16 @@ export function mountMainHallFree(canvas: HTMLCanvasElement, opts: Options = {})
           artist: (r.nickname ?? "").trim() || "작가",
           artworkTitle: (r.title ?? "").trim() || "작품",
           imageUrl: (() => {
-            const url = buildNewArtistImageUrl(r.savedImageName);
+            const url = resolveNewArtistImageUrl(r);
             if (!url) {
-              console.warn(
-                `[mainHallFree] ⚠️ imageUrl 비어있음: savedImageName="${r.savedImageName}"`
-              );
+              console.warn(`[mainHallFree] ⚠️ image url empty (no imageUrl/savedImageName)`, r);
             } else {
               console.log(`[mainHallFree] ART_${i + 1} imageUrl:`, url);
             }
-            return url || `${import.meta.env.BASE_URL}art/a${(i % 6) + 1}.jpg`;
+            // ✅ 여기서도 a1.jpg로 떨어지지 말고 placeholder
+            return url || makePlaceholderDataUrl(`NO IMG ${i + 1}`);
           })(),
+
           anchorName: ANCHORS[i].anchorName,
           nameAnchor: ANCHORS[i].nameAnchor,
         });
@@ -702,8 +712,23 @@ export function mountMainHallFree(canvas: HTMLCanvasElement, opts: Options = {})
   let artTexturePromises: Promise<void>[] = [];
 
   const texLoader = new THREE.TextureLoader();
-  async function loadTexture(url: string, flipV = true) {
-    const tex = await texLoader.loadAsync(url);
+  async function loadTexture(url: string, flipV = true, label = "NO IMAGE") {
+    let tex: THREE.Texture;
+
+    try {
+      // url이 비어있으면 loadAsync가 이상하게 동작할 수 있으니 선제 처리
+      if (!url) throw new Error("empty url");
+      tex = await texLoader.loadAsync(url);
+    } catch (e) {
+      console.warn("[mainHallFree] texture load failed -> placeholder:", url, e);
+
+      // ✅ placeholder texture (CanvasTexture)
+      const dataUrl = makePlaceholderDataUrl(label);
+      // TextureLoader로 dataUrl도 로드 가능하지만, 여기선 바로 CanvasTexture 써도 됨
+      // 간단히 dataUrl로 다시 로드 (CORS 이슈 회피)
+      tex = await texLoader.loadAsync(dataUrl);
+    }
+
     if (!alive) {
       tex.dispose();
       return tex;
@@ -724,10 +749,12 @@ export function mountMainHallFree(canvas: HTMLCanvasElement, opts: Options = {})
     return tex;
   }
 
+
   function startPreload(items: ArtworkItem[]) {
     preloadedTextures.clear();
     artTexturePromises = items.map((item) =>
-      loadTexture(item.imageUrl, true)
+      loadTexture(item.imageUrl, true, `${item.artist} — ${item.artworkTitle}`)
+
         .then((tex) => {
           if (!alive) return;
           preloadedTextures.set(item.imageUrl, tex);
@@ -851,7 +878,9 @@ export function mountMainHallFree(canvas: HTMLCanvasElement, opts: Options = {})
   async function attachToMeshPlane(planeMesh: THREE.Mesh, item: ArtworkItem) {
     if (!alive) return;
 
-    const tex = preloadedTextures.get(item.imageUrl) ?? (await loadTexture(item.imageUrl, true));
+    const tex = 
+      preloadedTextures.get(item.imageUrl) ?? (await loadTexture(item.imageUrl, true, `${item.artist} — ${item.artworkTitle}`));
+
     if (!alive) return;
 
     const mat = new THREE.MeshStandardMaterial({

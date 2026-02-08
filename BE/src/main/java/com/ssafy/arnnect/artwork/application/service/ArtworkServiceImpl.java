@@ -1,7 +1,6 @@
 package com.ssafy.arnnect.artwork.application.service;
 
-import com.ssafy.arnnect.artwork.application.dto.request.CreateArtworkRequest;
-import com.ssafy.arnnect.artwork.application.dto.request.UpdateArtworkRequest;
+import com.ssafy.arnnect.artwork.application.dto.request.*;
 import com.ssafy.arnnect.artwork.application.dto.response.*;
 import com.ssafy.arnnect.artwork.domain.entity.*;
 import com.ssafy.arnnect.artwork.repository.*;
@@ -10,20 +9,24 @@ import com.ssafy.arnnect.common.exception.ErrorCode;
 import com.ssafy.arnnect.common.file.FileStorageService;
 import com.ssafy.arnnect.common.file.FileType;
 import com.ssafy.arnnect.common.logs.UserLogAction;
+import com.ssafy.arnnect.common.logs.UserLogActionDto;
+import com.ssafy.arnnect.common.logs.UserLogService;
 import com.ssafy.arnnect.common.logs.UserLoggable;
 import com.ssafy.arnnect.member.application.service.MemberService;
 import com.ssafy.arnnect.member.domain.entity.Member;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
 import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
 @Slf4j
-@RequiredArgsConstructor
+//@RequiredArgsConstructor
 public class ArtworkServiceImpl implements ArtworkService{
 
     private final ArtworkRepository repository;
@@ -34,6 +37,33 @@ public class ArtworkServiceImpl implements ArtworkService{
     private final FavoriteRepository favoriteRepository;
     private final MemberService memberService;
     private final FileStorageService fileService;
+    private final UserLogService logService;
+
+    private final RestClient restClient;
+
+    public ArtworkServiceImpl(
+            ArtworkRepository repository,
+            FieldRepository fieldRepository,
+            GenreRepository genreRepository,
+            TagRepository tagRepository,
+            ArtworkTagRepository artworkTagRepository,
+            FavoriteRepository favoriteRepository,
+            MemberService memberService,
+            FileStorageService fileService,
+            UserLogService logService,
+            @Qualifier("recommendRestClient") RestClient restClient) {
+        this.repository = repository;
+        this.fieldRepository = fieldRepository;
+        this.genreRepository = genreRepository;
+        this.tagRepository = tagRepository;
+        this.artworkTagRepository = artworkTagRepository;
+        this.favoriteRepository = favoriteRepository;
+        this.memberService = memberService;
+        this.fileService = fileService;
+        this.logService = logService;
+        this.restClient = restClient;
+    }
+
 
     @Override
     @Transactional
@@ -57,7 +87,6 @@ public class ArtworkServiceImpl implements ArtworkService{
     public void updateArtwork(String memberUuid, Long artworkId, UpdateArtworkRequest request) {
         Map<String, String> imageName = null;
         Long memberId = memberService.getMemberId(memberUuid);
-        log.info("member : {}, artwork : {}",memberId, artworkId);
         Artwork artwork = repository.findByArtworkIdAndMemberIdAndIsDeleted(artworkId, memberId, false).orElseThrow(
                 ()-> new BusinessException(ErrorCode.ARTWORK_NOT_FOUND));
 
@@ -96,10 +125,18 @@ public class ArtworkServiceImpl implements ArtworkService{
     }
 
     @Override
-    public List<ArtworkResponse> getArtworkList() {
-        List<ArtworkResponse> response = repository.findAllOrderDesc();
-        response.forEach(r -> r.updateUrl(fileService.getBaseDir(FileType.ARTWORK)));
-        return response;
+    public List<ArtworkResponse> getArtworkList(String memberUuid) {
+
+        List<UserLogActionDto> userLogs = logService.getUserLogs(memberUuid);
+        if(!memberUuid.equals("anonymousUser") && !userLogs.isEmpty()){
+            List<ArtworkResponse> recommend = recommend(memberUuid, userLogs);
+            return recommend;
+        }else{
+            //비회원
+            List<ArtworkResponse> response = repository.findAllOrderDesc();
+            response.forEach(r -> r.updateUrl(fileService.getBaseDir(FileType.ARTWORK)));
+            return response;
+        }
     }
 
     @Override
@@ -111,7 +148,9 @@ public class ArtworkServiceImpl implements ArtworkService{
 
     @Override
     public List<NewArtistRepresentativeResponse> getNewArtist() {
-        return repository.getNewArtist();
+        List<NewArtistRepresentativeResponse> newArtist = repository.getNewArtist();
+        newArtist.forEach((n)-> n.addDirUrl(fileService.getBaseDir(FileType.ARTWORK)));
+        return newArtist;
     }
 
     @Override
@@ -146,6 +185,11 @@ public class ArtworkServiceImpl implements ArtworkService{
             favoriteRepository.save(newFavorite);
             return true;
         }
+    }
+
+    @Override
+    public List<Long> findGenreIdsByArtworkIds(List<Long> artworkIds){
+        return repository.findGenreIdsByArtworkIds(artworkIds);
     }
 
     private void createTag(List<String> tagNameList, Long artworkId){
@@ -185,4 +229,55 @@ public class ArtworkServiceImpl implements ArtworkService{
 
         artworkTagRepository.saveAll(allArtworkTags);
     }
+    private List<ArtworkResponse> recommend(
+            String memberUuid,
+            List<UserLogActionDto> logs
+    ) {
+        Long memberId = memberService.getMemberId(memberUuid);
+        // 1. UserLog → AI Action
+        List<AiActionDto> actions = logs.stream()
+                .map(log -> new AiActionDto(
+                        log.getArtworkId(),
+                        log.getAction()
+                ))
+                .toList();
+
+        // 2. AI 요청 DTO 구성 (중요)
+        AiInputDataDto inputData =
+                new AiInputDataDto(memberId, actions);
+
+        AiWrapperRequestDto request =
+                new AiWrapperRequestDto(inputData);
+
+
+        AiRecommendResponseDto aiResponse = restClient.post()
+                .uri("/recommend")
+                .body(request)
+                .retrieve()
+                .body(AiRecommendResponseDto.class);
+
+        // 방어 코드
+        if (aiResponse == null || aiResponse.getRecommends() == null) {
+            return List.of();
+        }
+
+        // 3. 추천 artworkId 추출 (String)
+        List<Long> artworkIds = aiResponse.getRecommends().stream()
+                .map(AiRecommendationDto::getArtworkId)
+                .toList();
+
+
+        // 4. DB 조회
+        List<ArtworkResponse> responses =
+                repository.findByArtworkIdIn(artworkIds);
+
+
+
+        responses.forEach(r ->
+                r.updateUrl(fileService.getBaseDir(FileType.ARTWORK))
+        );
+
+        return responses;
+    }
+
 }

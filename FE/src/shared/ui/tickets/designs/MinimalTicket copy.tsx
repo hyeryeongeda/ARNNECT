@@ -1,183 +1,148 @@
+// tickets/designs/EarthDayTicket.tsx
 import React from "react";
 import type { TicketDesignProps } from "../../../../features/tickets/types";
 import TicketQR from "./_parts/TicketQR";
 
-export default function MinimalTicket({ data }: TicketDesignProps) {
+export default function EarthDayTicket({ data }: TicketDesignProps) {
+  // 연도 고정 제거 및 제목 대문자화
+  const title = (data.title || "HAPPY EARTH\nDAY!").toUpperCase();
+
   return (
     <div
       style={{
         width: "100%",
         height: "100%",
-        backgroundColor: "#fff",
-        color: "#222",
-        borderRadius: 16,
-        overflow: "hidden",
-        boxShadow: "0 4px 15px rgba(0,0,0,0.1)",
+        backgroundColor: "#F5EFE6", // 부드러운 베이지 배경
+        color: "#000",
         display: "flex",
-        fontFamily: "'Helvetica Neue', Arial, sans-serif",
+        fontFamily: "'Inter', 'Arial Black', sans-serif",
+        position: "relative",
+        overflow: "hidden",
       }}
     >
-      {/* 좌측 메인(70%) */}
-      <div style={{ flex: 7, padding: 18, position: "relative", boxSizing: "border-box" }}>
-        {/* 포스터가 있으면 은은한 원형 장식 */}
-        {data.posterUrl ? (
-          <div
-            aria-hidden
-            style={{
-              position: "absolute",
-              right: -30,
-              top: -20,
-              width: 150,
-              height: 150,
-              borderRadius: "50%",
-              opacity: 0.18,
-              filter: "blur(6px)",
-              backgroundImage: `url(${data.posterUrl})`,
-              backgroundSize: "cover",
-              backgroundPosition: "center",
-            }}
-          />
-        ) : null}
-
+      {/* 1. 좌측 블랙 스텁 (Stub) - QR 코드 배치 */}
+      <div
+        style={{
+          width: "140px",
+          backgroundColor: "#1A1A1A", // 진한 검정색 배경
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "20px",
+          position: "relative",
+        }}
+      >
+        {/* 기존 바코드 자리에 QR 코드 배치 */}
         <div
           style={{
-            fontSize: 22,
-            fontWeight: 900,
-            letterSpacing: "-0.5px",
-            lineHeight: 1.1,
-            marginTop: 2,
-            marginBottom: 10,
-            textTransform: "uppercase",
-            fontFamily: "'Comic Sans MS', 'Chalkboard SE', sans-serif", // 기존 톤 유지(원하면 변경)
+            backgroundColor: "#FFF",
+            padding: "10px",
+            borderRadius: "12px",
+            boxShadow: "0 8px 20px rgba(0,0,0,0.3)",
           }}
         >
-          {data.title || "EXHIBITION"}
+          <TicketQR size={90} variant="dark" />
         </div>
 
-        <div style={{ fontSize: 12, opacity: 0.8, marginBottom: 10 }}>
-          {data.address}
-          {data.addressDetail ? `, ${data.addressDetail}` : ""}
-        </div>
+        {/* 절취용 보라색 점선 */}
+        <div
+          style={{
+            position: "absolute",
+            right: "-3px",
+            top: 0,
+            bottom: 0,
+            width: "6px",
+            backgroundImage: "linear-gradient(to bottom, #A855F7 50%, rgba(255,255,255,0) 0%)",
+            backgroundPosition: "right",
+            backgroundSize: "6px 15px",
+            backgroundRepeat: "repeat-y",
+            zIndex: 10,
+          }}
+        />
+      </div>
 
-        <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginTop: 10 }}>
-          <div style={{ fontSize: 32, fontWeight: 900, letterSpacing: "-1px" }}>{data.startDate}</div>
-          <div style={{ fontSize: 12, opacity: 0.75 }}>
-            {data.startTime} - {data.endTime}
+      {/* 2. 메인 컨텐츠 영역 */}
+      <div
+        style={{
+          flex: 1,
+          padding: "45px",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          position: "relative",
+        }}
+      >
+        {/* 상단 타이틀 섹션 */}
+        <div>
+          <h1
+            style={{
+              fontSize: "60px",
+              lineHeight: 0.9,
+              margin: 0,
+              fontWeight: 900,
+              letterSpacing: "-2px",
+              fontFamily: "Arial Black, sans-serif",
+              whiteSpace: "pre-line", // 줄바꿈 적용
+            }}
+          >
+            {title}
+          </h1>
+          <div
+            style={{
+              fontSize: "20px",
+              fontWeight: "bold",
+              marginTop: "20px",
+              color: "#A855F7", // 강조 포인트 컬러
+            }}
+          >
+            {data.startDate ? data.startDate.toUpperCase() : "DATE NOT SET"}
           </div>
         </div>
 
-        <div style={{ marginTop: 10, fontSize: 12, opacity: 0.8 }}>
-          until <b>{data.endDate}</b>
+        {/* 하단 위치 정보 (이메일/2024 등 삭제) */}
+        <div style={{ fontSize: "16px", fontWeight: "bold" }}>
+          <div
+            style={{
+              textTransform: "uppercase",
+              borderBottom: "2px solid #000",
+              display: "inline-block",
+              paddingBottom: "4px",
+              marginBottom: "8px",
+            }}
+          >
+            Location
+          </div>
+          <div style={{ opacity: 0.8, fontSize: "18px" }}>
+            {data.address || "LOCATION PENDING"}
+          </div>
+          {data.addressDetail && (
+            <div style={{ opacity: 0.6, fontSize: "14px", marginTop: "4px" }}>
+              {data.addressDetail}
+            </div>
+          )}
         </div>
 
-        <div
-          style={{
-            marginTop: 12,
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 10px",
-            borderRadius: 999,
-            backgroundColor: "#ff4d4d",
-            color: "#fff",
-            fontSize: 11,
-            fontWeight: 800,
-            letterSpacing: "1px",
-          }}
-        >
-          OPEN
-        </div>
-      </div>
-
-      {/* 가운데 절취선 */}
-      <div
-        style={{
-          width: 1,
-          backgroundColor: "transparent",
-          borderRight: "2px dashed #ddd",
-          position: "relative",
-          margin: "10px 0",
-        }}
-      >
-        {/* 반원 구멍(배경색 가정: 바깥이 밝으면 #fff로 바꾸면 자연스러움) */}
-        <div
-          aria-hidden
-          style={{
-            position: "absolute",
-            top: 18,
-            left: -10,
-            width: 20,
-            height: 20,
-            borderRadius: "50%",
-            backgroundColor: "#fff",
-            boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.06)",
-          }}
-        />
-        <div
-          aria-hidden
-          style={{
-            position: "absolute",
-            bottom: 18,
-            left: -10,
-            width: 20,
-            height: 20,
-            borderRadius: "50%",
-            backgroundColor: "#fff",
-            boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.06)",
-          }}
-        />
-      </div>
-
-      {/* 우측 스텁(30%) */}
-      <div
-        style={{
-          flex: 3,
-          backgroundColor: "#fafafa",
-          padding: 14,
-          boxSizing: "border-box",
-          position: "relative",
-        }}
-      >
-        {/* ✅ QR placeholder (공통) */}
-        <div style={{ display: "flex", justifyContent: "center", marginTop: 6 }}>
-          <TicketQR size={64} variant="dark" label="QR" radius={8} />
-        </div>
-
-        {/* 바코드 느낌 */}
-        <div
-          aria-hidden
-          style={{
-            marginTop: 14,
-            height: 34,
-            borderRadius: 4,
-            background:
-              "repeating-linear-gradient(90deg," +
-              "#111 0px, #111 2px," +
-              "transparent 2px, transparent 4px," +
-              "#111 4px, #111 5px," +
-              "transparent 5px, transparent 8px)",
-            opacity: 0.25,
-          }}
-        />
-
-        {/* 세로 텍스트 */}
-        <div
-          style={{
-            position: "absolute",
-            left: 10,
-            bottom: 10,
-            writingMode: "vertical-rl",
-            textOrientation: "mixed",
-            fontWeight: 800,
-            letterSpacing: "2px",
-            color: "#111",
-            opacity: 0.65,
-            textTransform: "uppercase",
-            fontSize: 12,
-          }}
-        >
-          ADMIT ONE
-        </div>
+        {/* 일러스트 공간을 비워두어 깔끔하게 유지하거나, 포스터가 있을 때만 출력 */}
+        {data.posterUrl && (
+          <div
+            style={{
+              position: "absolute",
+              right: "20px",
+              bottom: "20px",
+              width: "200px",
+              height: "200px",
+              opacity: 0.2, // 배경처럼 은은하게
+              zIndex: 0,
+            }}
+          >
+            <img
+              src={data.posterUrl}
+              alt="bg-poster"
+              style={{ width: "100%", height: "100%", objectFit: "contain" }}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

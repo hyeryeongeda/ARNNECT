@@ -1,3 +1,4 @@
+// FE/src/pages/exhibit/Exhibit.tsx
 import "../../styles/home.css";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -5,6 +6,9 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { mountExhibitRoom } from "../../museum/viewer/exhibitRoom";
 import type { PanelArtItem } from "../../museum/viewer/panelArt";
 import { bgmIsOn, bgmToggle, bgmForcePlayOnInteraction } from "../../shared/audio/bgm";
+
+// ✅ API
+import { fetchArtworksByArtist, buildNewArtistImageUrl } from "../../features/artworks/api/newArtists";
 
 function asset(path: string) {
   const p = path.replace(/^\/+/, "");
@@ -25,16 +29,98 @@ const PANEL_NAMES = [
   "EX_PANEL_11",
 ] as const;
 
-// ✅ 임시: public/art/b1.jpg ~ b11.jpg가 있다고 가정
-function buildMockPanels(): PanelArtItem[] {
-  return PANEL_NAMES.map((panelName, idx) => ({
-    panelName,
-    title: `Artwork ${idx + 1}`,
-    imageUrl: asset(`art/a${idx + 1}.jpg`),
-    // (중요) 나중에 작품 상세로 보내려면 여기 artworkId 같은 것도 같이 실어두면 좋음
-    // artworkId: idx + 1,  // <- PanelArtItem 타입에 없으면 일단 빼도 됨
-  }));
+const EXHIBIT_PANEL_COUNT = PANEL_NAMES.length;
+
+/** ✅ placeholder (data URL) */
+function makePlaceholderDataUrl(label: string, w = 768, h = 768) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+
+  const ctx = c.getContext("2d");
+  if (!ctx) return "";
+
+  ctx.fillStyle = "#111318";
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = "rgba(255,255,255,0.15)";
+  ctx.lineWidth = Math.max(6, Math.floor(w * 0.01));
+  ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, w - ctx.lineWidth, h - ctx.lineWidth);
+
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `700 ${Math.floor(w * 0.07)}px ui-sans-serif, system-ui, -apple-system`;
+  ctx.fillText(label, w / 2, h / 2);
+
+  ctx.fillStyle = "rgba(255,255,255,0.55)";
+  ctx.font = `500 ${Math.floor(w * 0.035)}px ui-sans-serif, system-ui, -apple-system`;
+  ctx.fillText("ARNNECT EXHIBIT", w / 2, h / 2 + Math.floor(h * 0.1));
+
+  return c.toDataURL("image/png");
 }
+
+/** ✅ 작가 작품 목록 → 패널 아이템 변환 */
+async function buildPanelsByArtist(artistId: string | null): Promise<PanelArtItem[]> {
+  // artistId 없으면 전부 placeholder
+  if (!artistId) {
+    return PANEL_NAMES.map((panelName, idx) => ({
+      panelName,
+      title: `EMPTY ${idx + 1}`,
+      imageUrl: makePlaceholderDataUrl(`EMPTY ${idx + 1}`),
+      // ✅ placeholder는 artworkId 없음 (상세보기 막기)
+      artworkId: undefined,
+    }));
+  }
+
+  try {
+    const list = await fetchArtworksByArtist(artistId);
+
+    if (!list.length) {
+      return PANEL_NAMES.map((panelName, idx) => ({
+        panelName,
+        title: `EMPTY ${idx + 1}`,
+        imageUrl: makePlaceholderDataUrl(`EMPTY ${idx + 1}`),
+        artworkId: undefined,
+      }));
+    }
+
+    // ✅ 패널 수만큼 채우되, 작품이 부족하면 순환해서 채움
+    const panels: PanelArtItem[] = PANEL_NAMES.map((panelName, idx) => {
+      const a = list[idx % list.length];
+
+      const url = buildNewArtistImageUrl(a.imageUrl || a.savedImageName);
+      const safeUrl = url || makePlaceholderDataUrl(`NO IMG ${idx + 1}`);
+
+      return {
+        panelName,
+        title: a.title || `작품 ${idx + 1}`,
+        imageUrl: safeUrl,
+
+        // ✅ 핵심: exhibitRoom이 이 값을 mesh.userData.__artworkId로 박음
+        artworkId: a.artworkId,
+      };
+    });
+
+    return panels;
+  } catch (e) {
+    console.warn("[Exhibit] fetchArtworksByArtist failed -> placeholder", e);
+    return PANEL_NAMES.map((panelName, idx) => ({
+      panelName,
+      title: `OFFLINE ${idx + 1}`,
+      imageUrl: makePlaceholderDataUrl(`OFFLINE ${idx + 1}`),
+      artworkId: undefined,
+    }));
+  }
+}
+
+type ExhibitRuntime = {
+  destroy: () => void;
+  goTo: (i: number, dur?: number) => void;
+  getIndex: () => number;
+  strafeLeft: (dist?: number) => void;
+  strafeRight: (dist?: number) => void;
+};
 
 export default function Exhibit() {
   const nav = useNavigate();
@@ -43,24 +129,20 @@ export default function Exhibit() {
 
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const runtimeRef = useRef<ExhibitRuntime | null>(null);
 
-  // 가이드 토글 상태 (false: info.png, true: how_ex.png)
   const [showGuide, setShowGuide] = useState(false);
-
-  // ✅ 전역 BGM 상태와 동기화
   const [bgmOn, setBgmOn] = useState(() => bgmIsOn());
 
-  // ✅ URL params에서 artistId 가져오기 (/exhibit/:artistId)
   const artistId = params.artistId ?? null;
 
-  // 전역 BGM: 마운트 시 재생 시도
   useEffect(() => {
     const cleanup = bgmForcePlayOnInteraction();
     return cleanup;
   }, []);
 
-  console.log("[Exhibit] 🔍 params.artistId:", artistId);
-  console.log("[Exhibit] 🔍 location.state:", JSON.stringify(location.state));
+  console.log("[Exhibit] params.artistId:", artistId);
+  console.log("[Exhibit] location.state:", JSON.stringify(location.state));
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -69,14 +151,9 @@ export default function Exhibit() {
 
     console.log("[Exhibit] mount → artistId:", artistId);
 
-    if (!artistId) {
-      console.warn("[Exhibit] ⚠️ artistId가 없음! URL을 확인하세요 (/exhibit/:artistId)");
-    }
-
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
-    // ✅ Hall.tsx랑 동일하게 UI layer 만들어서 exhibitRoom UI를 여기 위에 얹음
     const uiLayer = document.createElement("div");
     uiLayer.id = "museum-ui-layer";
     uiLayer.dataset.museumUiLayer = "1";
@@ -85,34 +162,44 @@ export default function Exhibit() {
       "z-index:9990;pointer-events:none;";
     uiRoot.appendChild(uiLayer);
 
-    // ✅ Hall에서 넘어온 state(선택)
     const st = (location.state ?? {}) as any;
     const fromWaypointId = st.fromWaypointId ?? 0;
     const artist = st.artist ?? "";
     const artworkTitle = st.artworkTitle ?? "";
 
-    console.log("[Exhibit] 🔍 state:", { fromWaypointId, artist, artworkTitle, artId: st.artId });
-
-    const titleText =
-      artist && artworkTitle ? `${artist} · ${artworkTitle}` : artist ? artist : "EXHIBIT";
+    const titleText = artist ? `${artist}작가 전시` : "EXHIBIT";
 
     let cancelled = false;
-    let runtime: { destroy: () => void } | null = null;
 
     (async () => {
       try {
+        console.log("[Exhibit] buildPanelsByArtist 시작");
+        const panelItems = await buildPanelsByArtist(artistId);
+        if (cancelled) return;
+
         console.log("[Exhibit] mountExhibitRoom 호출 →", { artistId, titleText });
 
         const rt = await mountExhibitRoom(canvas, {
           glbUrl: asset("museum/models/gallery/gallery5.glb"),
           uiMount: uiLayer,
           titleText,
-          panelItems: buildMockPanels(),
+          panelItems,
+          artistId,
 
-          // ✅ 홀로 돌아가기
           onExitToHall: () => {
             console.log("[Exhibit] onExitToHall → /hall, fromWaypointId:", fromWaypointId);
             nav("/hall", { state: { startWaypointId: fromWaypointId } });
+          },
+
+          onOpenArtist: (id) => {
+            console.log("[Exhibit] onOpenArtist → /members/", id);
+            nav(`/members/${encodeURIComponent(String(id))}`);
+          },
+
+          // ✅ 이제 artworkId가 들어오므로 상세보기 정상 동작
+          onOpenArtwork: (artworkId) => {
+            console.log("[Exhibit] onOpenArtwork → /artworks/", artworkId);
+            nav(`/artworks/${encodeURIComponent(String(artworkId))}`);
           },
         });
 
@@ -120,7 +207,7 @@ export default function Exhibit() {
           rt.destroy();
           return;
         }
-        runtime = rt;
+        runtimeRef.current = rt;
         console.log("[Exhibit] ✅ mountExhibitRoom 완료");
       } catch (e) {
         console.error("[Exhibit] mount failed", e);
@@ -129,7 +216,8 @@ export default function Exhibit() {
 
     return () => {
       cancelled = true;
-      runtime?.destroy();
+      runtimeRef.current?.destroy();
+      runtimeRef.current = null;
       uiLayer.remove();
       document.body.style.overflow = prevOverflow;
     };
@@ -143,7 +231,6 @@ export default function Exhibit() {
     >
       <canvas ref={canvasRef} style={{ width: "100%", height: "100%", display: "block" }} />
 
-      {/* 가이드 토글 버튼 */}
       {!showGuide && (
         <img
           src={asset("info_ex.png")}
@@ -166,9 +253,8 @@ export default function Exhibit() {
         />
       )}
 
-      {/* BGM ON/OFF 토글 버튼 */}
       <img
-        src={asset(bgmOn ? "bgm/bgm_on.png" : "bgm/bgm_off.png")}
+        src={asset(bgmOn ? "bgm/exhibit_on.png" : "bgm/exhibit_off.png")}
         alt={bgmOn ? "BGM ON" : "BGM OFF"}
         onClick={() => {
           const next = bgmToggle();
@@ -189,7 +275,6 @@ export default function Exhibit() {
         onMouseLeave={(e) => (e.currentTarget.style.opacity = "0.5")}
       />
 
-      {/* 조작 가이드 오버레이 */}
       {showGuide && (
         <img
           src={asset("how_ex.png")}

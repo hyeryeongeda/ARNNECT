@@ -1,5 +1,11 @@
-@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;1,400&display=swap');
+/* fonts loaded globally via global.css */
+:root{
+  /* 전역 Navbar 실제 높이에 맞춰 숫자 조정 */
+  --app-navbar-h: 72px;
+
+  /* 상세 상단바(홈/수정/삭제) 세로 패딩을 고려한 여유 */
+  --detail-top-gap: 14px;
+}
 
 /* ==========================================================================
    RESET & LAYOUT
@@ -7,27 +13,37 @@
 .artwork-detail-page {
   background-color: #050505;
   color: #fff;
-  font-family: 'Pretendard', sans-serif;
+  font-family: var(--font-stack);
   width: 100%;
   min-height: 100vh;
   position: relative;
 
-  /* 상단 fixed 헤더 공간 */
-  padding-top: 70px;
+  /* ✅ 전역 Navbar가 fixed면 컨텐츠가 가려지지 않게 */
+  padding-top: calc(var(--app-navbar-h) + env(safe-area-inset-top));
 }
 
-/* 상단 고정 헤더(기존 JSX에 맞게 추가) */
+/* ✅ 상단 고정 헤더(홈/수정/삭제): 전역 Navbar 아래로 내려서 겹침 방지 */
 .artwork-detail-top {
   position: fixed;
-  top: 14px;
+  top: calc(var(--app-navbar-h) + env(safe-area-inset-top) + var(--detail-top-gap));
   left: 14px;
   right: 14px;
-  z-index: 2000;
+
+  /* ✅ 모달/이미지뷰어보다 낮게(모달이 덮어야 함) */
+  z-index: 1500;
 
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
+  padding: 12px 16px;
+
+  /* ✅ 배경/블러로 가독성 확보 */
+  background: rgba(0,0,0,0.45);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255,255,255,0.10);
+  border-radius: 999px;
 }
 
 .top-actions {
@@ -58,20 +74,19 @@
 .btn-icon.danger:hover { background: rgba(255,107,107,0.12); border-color: #ff6b6b; }
 
 /* ==========================================================================
-   1. HERO SECTION (Parallax)
+   1. HERO SECTION
 ========================================================================== */
 .artwork-hero {
-  height: 100vh;
+  min-height: 80vh;
   width: 100%;
-  position: sticky; /* 스크롤 시 뒤에 고정됨 */
-  top: 0;
+  position: relative;
   z-index: 1;
 
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  padding: 0 20px;
+  padding: 40px 20px;
 
   background: radial-gradient(circle at center, #1a1a1a 0%, #050505 90%);
   overflow: hidden;
@@ -88,7 +103,7 @@
 
 /* Title & Artist */
 .hero-title {
-  font-family: 'Playfair Display', serif;
+  font-family: "MuseumClassic", serif;
   font-size: clamp(2.2rem, 6vw, 5rem);
   font-weight: 400;
   margin: 0 0 10px 0;
@@ -98,7 +113,7 @@
 }
 
 .hero-artist {
-  font-family: 'Playfair Display', serif;
+  font-family: "MuseumClassic", serif;
   font-size: 1.2rem;
   color: #C8A97E;
   font-style: italic;
@@ -115,12 +130,18 @@
 
   border-radius: 18px;
   overflow: hidden;
+
+  /* ✅ 너무 작게 보이는 케이스 완화: 프레임 최대폭을 잡아주고 */
+  width: min(900px, 92vw);
 }
 
 .hero-img {
-  max-height: 60vh;
-  max-width: 100%;
-  width: auto;
+  /* ✅ 프레임 폭에 맞춰 확대될 수 있게 */
+  width: 100%;
+  height: auto;
+
+  /* 기존 의도 유지 */
+  max-height: 70vh;
   display: block;
   object-fit: contain;
 }
@@ -163,15 +184,14 @@
 }
 
 /* ==========================================================================
-   2. BODY CONTENT (Overlays the Hero)
+   2. BODY CONTENT
 ========================================================================== */
 .artwork-body {
   position: relative;
-  z-index: 10; /* Hero 위에 올라옴 */
+  z-index: 2;
   background-color: #050505;
-  box-shadow: 0 -50px 100px rgba(0,0,0,1);
-  padding: 100px 24px 150px;
-  min-height: 100vh;
+  padding: 80px 24px 150px;
+  min-height: 50vh;
 }
 
 .content-wrapper {
@@ -237,7 +257,7 @@
 .discovery-section { margin-top: 80px; }
 
 .section-title {
-  font-family: 'Playfair Display', serif;
+  font-family: "MuseumClassic", serif;
   font-size: 2rem;
   margin-bottom: 30px;
   color: #fff;
@@ -319,7 +339,7 @@
 /* 리스트 */
 .comment-list {
   display: flex;
-  flex-direction: column; /* ✅ 오타 수정 */
+  flex-direction: column;
   gap: 30px;
 }
 
@@ -393,29 +413,135 @@
    5. MODAL & UTILS (기존 유지)
 ========================================================================== */
 .modal-overlay {
-  position: fixed; inset: 0;
-  background: rgba(0,0,0,0.8);
-  backdrop-filter: blur(5px);
-  z-index: 1000;
-  display: grid; place-items: center;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(8px);
+  z-index: 9998;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-stack, 'MuseumClassic', 'Pretendard', -apple-system, sans-serif);
 }
+
 .modal-box {
-  width: min(500px, 90%);
-  background: #111;
-  border: 1px solid rgba(255,255,255,0.1);
-  padding: 30px;
-  border-radius: 0;
+  width: min(500px, calc(100vw - 40px));
+  background: rgba(18, 18, 18, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 0;
+  backdrop-filter: blur(20px);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
 }
-.modal-header { display: flex; justify-content: space-between; margin-bottom: 20px; }
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.modal-header button {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 20px;
+  cursor: pointer;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-header button:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.9);
+}
+
 .modal-textarea {
   width: 100%;
-  background: #000;
-  border: 1px solid #333;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.3);
   color: #fff;
-  padding: 12px;
-  font-size: 0.95rem;
+  padding: 12px 14px;
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+  transition: all 0.2s;
+  resize: none;
+  min-height: 160px;
+  line-height: 1.5;
+  margin: 24px;
+  margin-bottom: 0;
 }
-.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+
+.modal-textarea:focus {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 20px 24px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.modal-actions button {
+  padding: 10px 20px;
+  border-radius: 10px;
+  border: none;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+  letter-spacing: 0.02em;
+}
+
+.modal-actions button:first-child {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.modal-actions button:first-child:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.9);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.modal-actions button:last-child {
+  background: rgba(255, 255, 255, 0.95);
+  color: #111;
+}
+
+.modal-actions button:last-child:hover {
+  background: #fff;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(255, 255, 255, 0.2);
+}
+
+.modal-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none !important;
+}
 
 /* Animations */
 @keyframes fadeUp { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: translateY(0); } }
@@ -425,9 +551,12 @@
 /* Responsive */
 @media (max-width: 768px) {
   .hero-title { font-size: 3rem; }
-  .artwork-hero { height: 80vh; }
+  .artwork-hero { min-height: 60vh; }
   .action-bar { flex-direction: column; align-items: flex-start; gap: 20px; }
   .comment-input-wrap { flex-direction: column; }
+
+  /* ✅ 모바일에서 상단바 좌우 여백 조금 줄임 */
+  .artwork-detail-top { left: 10px; right: 10px; }
 }
 
 /* 링크 */
@@ -440,4 +569,61 @@
 .hero-artist-link:hover,
 .comment-author-link:hover {
   opacity: 0.85;
+}
+
+/* ==========================================================================
+   6. (옵션) 이미지 확대 뷰어 CSS (뷰어 구현했으면 바로 적용됨)
+========================================================================== */
+.img-viewer-overlay{
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(0,0,0,0.82);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.img-viewer{
+  width: min(1100px, 96vw);
+  height: min(760px, 92vh);
+  background: rgba(10,10,10,0.75);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.img-viewer-toolbar{
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px;
+  border-bottom: 1px solid rgba(255,255,255,0.10);
+}
+
+.img-viewer-stage{
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+}
+
+.img-viewer-img{
+  max-width: 92%;
+  max-height: 92%;
+  object-fit: contain;
+  transform-origin: center center;
+  user-select: none;
+  pointer-events: none;
+}
+
+.img-viewer-hint{
+  padding: 10px 14px;
+  font-size: 12px;
+  opacity: 0.8;
+  border-top: 1px solid rgba(255,255,255,0.10);
 }

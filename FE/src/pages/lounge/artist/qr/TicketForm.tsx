@@ -1,8 +1,7 @@
 // FE/src/pages/lounge/artist/qr/TicketForm.tsx
-import { ChangeEvent, type RefObject, useCallback } from "react";
+import { ChangeEvent, type RefObject, useCallback, useMemo } from "react";
 import type { TicketDesign } from "./useIssuedTickets";
 import TicketPreview from "../../../../shared/ui/tickets/TicketPreview";
-import QRCode from "react-qr-code";
 
 // TicketQr.tsx에서 사용하는 FormState와 일치시킴
 export type FormState = {
@@ -29,7 +28,7 @@ type Props = {
   // ✅ ticketImage 캡처용
   previewRef: RefObject<HTMLDivElement | null>;
 
-  // ✅ 캡처 이미지에 포함될 QR 값
+  // ✅ 티켓 내부 QR에 사용될 값(ticketCode)
   qrValue: string;
 };
 
@@ -43,13 +42,16 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
     { value: "BASIC", label: "Basic (기본)" },
     { value: "MODERN", label: "Modern (모던)" },
     { value: "MINIMAL", label: "Minimal (미니멀)" },
-    { value: "HOLO_ABSTRACT", label: "Holo (홀로)" },
+    { value: "HOLO", label: "Holo (홀로)" },
     { value: "SIMPLE", label: "Simple (심플)" },
     { value: "PURPLE", label: "Purple (퍼플)" },
     { value: "PINK", label: "Pink (핑크)" },
     { value: "RED", label: "Red (레드)" },
-    
   ];
+
+  // ✅ 가로 티켓 자동 판별
+  const previewPadding = 18;
+  const previewMinHeight = 320;
 
   const onPickPoster = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
@@ -59,7 +61,7 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
         return;
       }
 
-      // ✅ 캡처 안정성을 위해 objectURL 대신 dataURL 사용(taint/CORS 리스크 줄임)
+      // ✅ 캡처 안정성: objectURL 대신 dataURL
       const dataUrl = await new Promise<string>((resolve) => {
         const r = new FileReader();
         r.onload = () => resolve(typeof r.result === "string" ? r.result : "");
@@ -80,14 +82,13 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
   }, [onChange]);
 
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: "40px", alignItems: "flex-start" }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "28px" }}>
       {/* [LEFT] 입력 폼 영역 */}
-      <div style={{ flex: 1, minWidth: "320px", display: "flex", flexDirection: "column", gap: "24px" }}>
-        {/* 1. 디자인 선택 */}
+      <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "24px" }}>
         <div className="loungeInputGroup">
           <label className="loungeLabel">티켓 디자인 선택</label>
+
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 }}>
-          {/* <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}> */}
             {designOptions.map((opt) => {
               const active = form.ticketDesign === opt.value;
               return (
@@ -115,7 +116,6 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
           </div>
         </div>
 
-        {/* 2. 기본 정보 */}
         <div className="loungeInputGroup">
           <label className="loungeLabel">전시 제목 *</label>
           <input
@@ -152,58 +152,28 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
           />
         </div>
 
-        {/* 3. 일정 정보 */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
           <div className="loungeInputGroup">
             <label className="loungeLabel">시작일</label>
-            <input
-              type="date"
-              className="loungeInput"
-              name="startDate"
-              value={form.startDate}
-              onChange={handleChange}
-              disabled={busy}
-            />
+            <input type="date" className="loungeInput" name="startDate" value={form.startDate} onChange={handleChange} disabled={busy} />
           </div>
           <div className="loungeInputGroup">
             <label className="loungeLabel">종료일</label>
-            <input
-              type="date"
-              className="loungeInput"
-              name="endDate"
-              value={form.endDate}
-              onChange={handleChange}
-              disabled={busy}
-            />
+            <input type="date" className="loungeInput" name="endDate" value={form.endDate} onChange={handleChange} disabled={busy} />
           </div>
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
           <div className="loungeInputGroup">
             <label className="loungeLabel">오픈 시간</label>
-            <input
-              type="time"
-              className="loungeInput"
-              name="startTime"
-              value={form.startTime}
-              onChange={handleChange}
-              disabled={busy}
-            />
+            <input type="time" className="loungeInput" name="startTime" value={form.startTime} onChange={handleChange} disabled={busy} />
           </div>
           <div className="loungeInputGroup">
             <label className="loungeLabel">마감 시간</label>
-            <input
-              type="time"
-              className="loungeInput"
-              name="endTime"
-              value={form.endTime}
-              onChange={handleChange}
-              disabled={busy}
-            />
+            <input type="time" className="loungeInput" name="endTime" value={form.endTime} onChange={handleChange} disabled={busy} />
           </div>
         </div>
 
-        {/* 4. 포스터 이미지 파일 업로드 */}
         <div className="loungeInputGroup">
           <label className="loungeLabel">포스터 이미지</label>
 
@@ -227,12 +197,11 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
       {/* [RIGHT] 실시간 미리보기 영역 (ticketImage 캡처 대상) */}
       <div
         style={{
-          width: "300px",
+          width: "min(520px, 100%)",
+          alignSelf: "center",
           display: "flex",
           flexDirection: "column",
           gap: "10px",
-          position: "sticky",
-          top: "20px",
         }}
       >
         <label className="loungeLabel" style={{ textAlign: "center", color: "#C8A97E" }}>
@@ -242,34 +211,22 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
         <div
           ref={previewRef}
           style={{
-            padding: "20px",
+            padding: `${previewPadding}px`,
             border: "1px dashed rgba(255,255,255,0.15)",
             borderRadius: "16px",
             backgroundColor: "#000",
             display: "flex",
             justifyContent: "center",
             alignItems: "center",
-            minHeight: "400px",
-            position: "relative", // ✅ QR 오버레이용
+            minHeight: `${previewMinHeight}px`,
+            position: "relative",
+            overflow: "visible",
           }}
         >
-          {/* ✅ 캡처 이미지(ticketImage)에 QR이 포함되도록 오버레이 */}
-          <div
-            style={{
-              position: "absolute",
-              top: 12,
-              right: 12,
-              background: "#fff",
-              padding: 8,
-              borderRadius: 12,
-              border: "1px solid rgba(0,0,0,0.15)",
-            }}
-          >
-            <QRCode value={qrValue} size={72} />
-          </div>
-
+          {/* ✅ 오버레이 QR 제거(티켓 내부 QR로만 표현) */}
           <TicketPreview
             designType={form.ticketDesign}
+            qrValue={qrValue}
             data={{
               title: form.title,
               address: form.address,
@@ -278,7 +235,6 @@ export default function TicketForm({ form, busy, onChange, previewRef, qrValue }
               endDate: form.endDate,
               startTime: form.startTime,
               endTime: form.endTime,
-              // ✅ 기존 prop 이름 유지하되, dataURL을 넣음
               posterUrl: form.posterPreviewUrl,
             }}
           />

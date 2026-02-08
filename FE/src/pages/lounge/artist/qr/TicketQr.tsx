@@ -1,6 +1,6 @@
 // FE/src/pages/lounge/artist/qr/TicketQr.tsx
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toBlob } from "html-to-image";
 import "../../lounge.css";
 
@@ -10,8 +10,8 @@ import { createTicket, updateTicket } from "../../../../features/tickets/api/rea
 import TicketForm, { type FormState } from "./TicketForm";
 import QrPanel from "./QrPanel";
 import { rememberDesign, type TicketItem, useIssuedTickets } from "./useIssuedTickets";
-import { resolveTicketMedia } from "../../../../features/tickets/resolveTicketMedia";
 import { useAuthStore } from "../../../../features/auth/store";
+import { resolveMediaUrl } from "../../../../features/tickets/resolveTicketMedia";
 
 type TabMode = "ISSUE" | "LIST";
 
@@ -48,12 +48,13 @@ function toForm(t?: Partial<TicketItem> | null): FormState {
     startTime: t?.startTime && isHHmm(String(t.startTime).slice(0, 5)) ? String(t.startTime).slice(0, 5) : "10:00",
     endTime: t?.endTime && isHHmm(String(t.endTime).slice(0, 5)) ? String(t.endTime).slice(0, 5) : "20:00",
     posterFile: null,
-    posterPreviewUrl: "",
+    posterPreviewUrl: resolveMediaUrl(
+      (t as any)?.posterUrl ?? (t as any)?.posterImageUrl ?? (t as any)?.posterImageName ?? "",
+    ),
     ticketDesign: t?.ticketDesign ?? "BASIC",
   };
 }
 
-// ✅ 업로드용 QR png 파일 생성 (DOM 없이 qrcode로 바로 생성)
 async function makeQrImageFile(ticketCode: string) {
   const dataUrl = await QRCodeLib.toDataURL(ticketCode, {
     width: 220,
@@ -81,7 +82,6 @@ async function waitImagesLoaded(el: HTMLElement) {
   );
 }
 
-// ticketImage는 필수 -> 캡처 실패 시 fallback 이미지 생성
 async function makeTicketImageFile(previewEl: HTMLElement | null, ticketCode: string, title: string) {
   // @ts-ignore
   if (document.fonts?.ready) {
@@ -91,7 +91,7 @@ async function makeTicketImageFile(previewEl: HTMLElement | null, ticketCode: st
 
   if (previewEl) {
     try {
-      await waitImagesLoaded(previewEl); // ✅ 포스터 이미지 로딩 대기
+      await waitImagesLoaded(previewEl);
       const blob = await toBlob(previewEl, {
         cacheBust: true,
         pixelRatio: 3,
@@ -127,28 +127,29 @@ async function makeTicketImageFile(previewEl: HTMLElement | null, ticketCode: st
 }
 
 export default function TicketQr() {
+  const nav = useNavigate();
+  const [params] = useSearchParams();
+
+  // ✅ issue 페이지는 기본적으로 ISSUE 탭이 자연스러움
   const [activeTab, setActiveTab] = useState<TabMode>("ISSUE");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const [ticketId, setTicketId] = useState<number | null>(null);
-
-  // ✅ 코드(state)로 고정: 미리보기/캡처/업로드 동일 값 사용
   const [code, setCode] = useState<string>(() => makeTicketCode());
-
   const [editingTicketId, setEditingTicketId] = useState<number | null>(null);
+
+  // ✅ "발급된 QR" 패널은 발급/수정 성공 or 기존 티켓 편집 진입시에만 노출
+  const [showIssuedQr, setShowIssuedQr] = useState(false);
 
   const [form, setForm] = useState<FormState>(() => toForm(null));
   const previewRef = useRef<HTMLDivElement | null>(null);
 
-  // ✅ artistUuid는 쿼리스트링 말고 AuthStore에서 가져오는 게 안전
   const artistUuid = useAuthStore((s) => s.user?.memberUuid ?? "");
-
-  // ✅ useIssuedTickets는 artistUuid 없으면 내부에서 빈 배열 처리하는 버전(가드) 권장
   const { issued, reloadIssued, removeIssued } = useIssuedTickets(artistUuid);
+  const issuedCount = issued?.length ?? 0;
 
   useEffect(() => {
-    // artistUuid 없으면 호출 안 함(크래시/불필요 호출 방지)
     if (!artistUuid) return;
     reloadIssued().catch((e) => console.error("목록 로드 실패", e));
   }, [artistUuid, reloadIssued]);
@@ -167,9 +168,40 @@ export default function TicketQr() {
     setBusy(false);
     setEditingTicketId(null);
     setTicketId(null);
-    setCode(makeTicketCode()); // ✅ 새 코드로 갱신
+    setCode(makeTicketCode());
     setForm(toForm(null));
+
+    // ✅ 새로 만들기 상태에서는 "발급된 QR" 숨김
+    setShowIssuedQr(false);
   }, []);
+
+  const startEdit = useCallback((t: TicketItem) => {
+    setError("");
+    setEditingTicketId(t.ticketId);
+    setTicketId(t.ticketId);
+    setCode(t.ticketCode);
+    setForm(toForm(t));
+    setActiveTab("ISSUE");
+
+    // ✅ 기존 발급 티켓 편집 진입이면 QR 패널 노출
+    setShowIssuedQr(true);
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  useEffect(() => {
+    const editIdRaw = params.get("edit");
+    if (!editIdRaw) return;
+
+    const editId = Number(editIdRaw);
+    if (!Number.isFinite(editId)) return;
+    if (!issued || issued.length === 0) return;
+
+    const found = issued.find((x) => x.ticketId === editId);
+    if (!found) return;
+
+    startEdit(found);
+  }, [params, issued, startEdit]);
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -178,7 +210,6 @@ export default function TicketQr() {
     setError("");
 
     try {
-      // code는 state 고정
       const qrFile = await makeQrImageFile(code);
       const ticketFile = await makeTicketImageFile(previewRef.current, code, form.title.trim());
 
@@ -194,21 +225,23 @@ export default function TicketQr() {
       fd.append("qrImage", qrFile);
       fd.append("ticketImage", ticketFile);
 
-      // ✅ 포스터 파일 업로드 (BE 키명이 다르면 여기 key만 변경)
       if (form.posterFile) {
         fd.append("poster", form.posterFile);
       }
 
       const res = editingTicketId ? await updateTicket(editingTicketId, fd) : await createTicket(fd);
 
-      // 응답 방어
       const nextId = typeof (res as any)?.ticketId === "number" ? (res as any).ticketId : ticketId;
-      const nextCode = typeof (res as any)?.ticketCode === "string" && (res as any).ticketCode ? (res as any).ticketCode : code;
+      const nextCode =
+        typeof (res as any)?.ticketCode === "string" && (res as any)?.ticketCode ? (res as any).ticketCode : code;
 
       setTicketId(nextId ?? null);
       setCode(nextCode);
 
       rememberDesign(nextCode, form.ticketDesign);
+
+      // ✅ 발급/수정 성공 후에만 "발급된 QR" 노출
+      setShowIssuedQr(true);
 
       alert(editingTicketId ? "수정되었습니다." : "QR이 발급되었습니다.");
       await reloadIssued();
@@ -218,19 +251,6 @@ export default function TicketQr() {
     } finally {
       setBusy(false);
     }
-  };
-
-  const startEdit = (t: TicketItem) => {
-    setError("");
-    setEditingTicketId(t.ticketId);
-    setTicketId(t.ticketId);
-
-    // ✅ 수정 시에도 code를 ticketCode로 고정 → QrPanel/미리보기 QR이 즉시 바뀜
-    setCode(t.ticketCode);
-
-    setForm(toForm(t));
-    setActiveTab("ISSUE");
-    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const remove = async (t: TicketItem) => {
@@ -250,121 +270,127 @@ export default function TicketQr() {
   };
 
   return (
-    <main className="loungePage">
-      <section className="loungeWrap">
-        <div className="loungeSubTop">
-          <h1 className="loungeSubTitle">전시 QR 관리</h1>
-          <Link className="loungeBackLink" to="/lounge/qr">
-            ← QR 메뉴로
-          </Link>
-        </div>
+    <div className="fade-in">
+      <div className="loungeSubTop" style={{ position: "relative", zIndex: 10, pointerEvents: "auto" }}>
+        <h1 className="loungeSubTitle">QR Ticket Manager</h1>
 
-        <div className="loungeSegmentNav">
-          <button
-            type="button"
-            className={`loungeSegmentBtn ${activeTab === "ISSUE" ? "active" : ""}`}
-            onClick={() => setActiveTab("ISSUE")}
-          >
-            QR 발급 / 수정
-          </button>
-          <button
-            type="button"
-            className={`loungeSegmentBtn ${activeTab === "LIST" ? "active" : ""}`}
-            onClick={() => setActiveTab("LIST")}
-          >
-            발급 목록 ({issued.length})
-          </button>
-        </div>
+        <button
+          type="button"
+          className="loungeBackLink"
+          // ✅ /lounge/ticket/issue -> .. => /lounge/ticket
+          onClick={() => nav("..")}
+          style={{ background: "none", border: "none", cursor: "pointer" }}
+        >
+          ← Back
+        </button>
+      </div>
 
-        {activeTab === "ISSUE" && (
-          <div className="fade-in">
-            <div className="loungeSubPanel" style={{ textAlign: "left" }}>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  marginBottom: 30,
-                }}
-              >
-                <h2 className="loungeSubPanelTitle" style={{ margin: 0 }}>
-                  {editingTicketId ? "전시 정보 수정" : "새 전시 등록"}
-                </h2>
+      <div className="loungeSegmentNav" style={{ position: "relative", zIndex: 10, pointerEvents: "auto" }}>
+        <button
+          type="button"
+          className={`loungeSegmentBtn ${activeTab === "ISSUE" ? "active" : ""}`}
+          onClick={() => setActiveTab("ISSUE")}
+        >
+          QR 발급 / 수정
+        </button>
+        <button
+          type="button"
+          className={`loungeSegmentBtn ${activeTab === "LIST" ? "active" : ""}`}
+          onClick={() => setActiveTab("LIST")}
+        >
+          발급 목록 ({issuedCount})
+        </button>
+      </div>
 
-                {editingTicketId && (
-                  <button className="loungeTextBtn" onClick={resetForm}>
-                    새로 만들기
-                  </button>
-                )}
-              </div>
+      {activeTab === "ISSUE" && (
+        <>
+          <div className="loungeSubPanel" style={{ textAlign: "left" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 30 }}>
+              <h2 className="loungeSubPanelTitle" style={{ margin: 0 }}>
+                {editingTicketId ? "전시 정보 수정" : "새 전시 등록"}
+              </h2>
 
-              <TicketForm
-                form={form}
-                busy={busy}
-                onChange={(patch) => setForm((p) => ({ ...p, ...patch }))}
-                previewRef={previewRef}
-                qrValue={code}
-              />
-
-              {error && <div className="loungeNotice">{error}</div>}
-
-              <div className="loungeSubActions">
-                <button className="loungeSubBtn" type="button" onClick={submit} disabled={!canSubmit}>
-                  {busy ? "처리 중..." : editingTicketId ? "수정 저장" : "QR 발급"}
+              {editingTicketId && (
+                <button type="button" className="loungeTextBtn" onClick={resetForm}>
+                  새로 만들기
                 </button>
-              </div>
+              )}
             </div>
 
-            {/* ✅ 서버 qrImageName이 깨져도 상관없게: ticketCode로 직접 렌더 */}
-            {code && <QrPanel ticketCode={code} busy={busy} />}
+            <TicketForm
+              form={form}
+              busy={busy}
+              onChange={(patch) => setForm((p) => ({ ...p, ...patch }))}
+              previewRef={previewRef}
+              qrValue={code}
+            />
+
+            {error && <div className="loungeNotice">{error}</div>}
+
+            <div className="loungeSubActions">
+              <button className="loungeSubBtn" type="button" onClick={submit} disabled={!canSubmit}>
+                {busy ? "처리 중..." : editingTicketId ? "수정 저장" : "QR 발급"}
+              </button>
+            </div>
           </div>
-        )}
 
-        {activeTab === "LIST" && (
-          <div className="fade-in">
-            <div className="loungeSubPanel" style={{ textAlign: "left", minHeight: 300 }}>
-              {issued.length === 0 ? (
-                <div className="loungeEmpty">내역이 없습니다.</div>
-              ) : (
-                <div style={{ display: "grid", gap: 16 }}>
-                  {issued.map((t) => (
-                    <div
-                      key={t.ticketId}
-                      className="tasteCard"
-                      style={{ padding: 24, border: "1px solid rgba(255,255,255,0.1)" }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
-                        <div style={{ fontWeight: 700 }}>
-                          {t.title}
-                          <span
-                            style={{
-                              marginLeft: 10,
-                              fontSize: 12,
-                              opacity: 0.7,
-                              border: "1px solid #555",
-                              padding: "2px 6px",
-                              borderRadius: "4px",
-                            }}
-                          >
-                            {t.ticketDesign}
-                          </span>
-                        </div>
-                        <div style={{ color: "#C8A97E", wordBreak: "break-all" }}>{t.ticketCode}</div>
+          {/* ✅ 버튼 눌러 발급/수정 성공했거나, 기존 티켓 편집 진입일 때만 표시 */}
+          {showIssuedQr && code && <QrPanel ticketCode={code} busy={busy} />}
+        </>
+      )}
+
+      {activeTab === "LIST" && (
+        <div className="loungeSubPanel" style={{ textAlign: "left", minHeight: 300 }}>
+          {issuedCount === 0 ? (
+            <div className="loungeEmpty">내역이 없습니다.</div>
+          ) : (
+            <div style={{ display: "grid", gap: 16 }}>
+              {issued.map((t) => {
+                const ticketImg = resolveMediaUrl((t as any).ticketImageName);
+
+                return (
+                  <div
+                    key={t.ticketId}
+                    className="tasteCard"
+                    onClick={() => startEdit(t)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") startEdit(t);
+                    }}
+                    style={{ padding: 24, border: "1px solid rgba(255,255,255,0.1)", cursor: "pointer" }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
+                      <div style={{ fontWeight: 700 }}>
+                        {t.title}
+                        <span
+                          style={{
+                            marginLeft: 10,
+                            fontSize: 12,
+                            opacity: 0.7,
+                            border: "1px solid #555",
+                            padding: "2px 6px",
+                            borderRadius: "4px",
+                          }}
+                        >
+                          {t.ticketDesign}
+                        </span>
                       </div>
+                      <div style={{ color: "#C8A97E", wordBreak: "break-all" }}>{t.ticketCode}</div>
+                    </div>
 
-                      <div style={{ fontSize: "0.9rem", color: "rgba(255,255,255,0.6)", marginTop: 8 }}>
-                        📍 {t.address} | 📅 {t.startDate} ~ {t.endDate}
-                      </div>
+                    <div style={{ fontSize: "0.9rem", color: "rgba(255,255,255,0.6)", marginTop: 8 }}>
+                      Address {t.address} | Period {t.startDate} ~ {t.endDate}
+                    </div>
 
-                      {t.ticketImageName && (
+                    {ticketImg && (
+                      <div style={{ position: "relative", marginTop: 14, maxWidth: 520 }}>
                         <img
-                          src={resolveTicketMedia(t.ticketImageName)}
+                          src={ticketImg}
                           alt="ticket"
                           style={{
                             width: "100%",
-                            maxWidth: 520,
                             borderRadius: 14,
-                            marginTop: 14,
                             border: "1px solid rgba(255,255,255,0.12)",
                             display: "block",
                           }}
@@ -372,27 +398,42 @@ export default function TicketQr() {
                             (e.currentTarget as HTMLImageElement).style.display = "none";
                           }}
                         />
-                      )}
-
-                      <div
-                        className="loungeSubActions"
-                        style={{ marginTop: 16, justifyContent: "flex-start", gap: 10 }}
-                      >
-                        <button className="loungeSubBtn" onClick={() => startEdit(t)}>
-                          수정
-                        </button>
-                        <button className="loungeSubBtn" onClick={() => remove(t)} style={{ color: "#ff6b6b" }}>
-                          삭제
-                        </button>
                       </div>
+                    )}
+
+                    <div className="loungeSubActions" style={{ marginTop: 16, justifyContent: "flex-start", gap: 10 }}>
+                      <button
+                        type="button"
+                        className="loungeSubBtn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEdit(t);
+                        }}
+                        disabled={busy}
+                      >
+                        Edit
+                      </button>
+
+                      <button
+                        type="button"
+                        className="loungeSubBtn"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          await remove(t);
+                        }}
+                        disabled={busy}
+                        style={{ color: "#ff6b6b" }}
+                      >
+                        Delete
+                      </button>
                     </div>
-                  ))}
-                </div>
-              )}
+                  </div>
+                );
+              })}
             </div>
-          </div>
-        )}
-      </section>
-    </main>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

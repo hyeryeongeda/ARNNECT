@@ -14,7 +14,7 @@ public class RestClientConfig {
     @Value("${remind.ai.key}")
     String key;
 
-    @Bean
+    @Bean(name = "remindRestClient")
     public RestClient restClient(RestClient.Builder builder) {
         return builder
                 .baseUrl(url)
