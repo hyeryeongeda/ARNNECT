@@ -1,90 +1,98 @@
-import { useEffect, useRef } from "react";
+// FE/src/pages/lounge/artist/qr/QrPanel.tsx
+import { useCallback, useRef, useState } from "react";
 import QRCode from "react-qr-code";
-import { updateExhibitionByCode } from "../../../../features/tickets/api";
-import { downloadSvgAsPng, svgToDataUrl } from "../../../../features/tickets/qrDownload";
-import { normalizeImageToSrc } from "./useIssuedTickets";
+import "../../lounge.css";
+
+import { svgToPngFile } from "../../../../features/tickets/qrDownload";
 
 type Props = {
   ticketCode: string;
-  qrValue: string;
   busy: boolean;
-
-  qrImageSrc: string;
-  setQrImageSrc: (v: string) => void;
-
-  onReloadIssued: () => Promise<void>;
 };
 
-export default function QrPanel({
-  ticketCode,
-  qrValue,
-  busy,
-  qrImageSrc,
-  setQrImageSrc,
-  onReloadIssued,
-}: Props) {
-  const qrWrapRef = useRef<HTMLDivElement | null>(null);
+export default function QrPanel({ ticketCode, busy }: Props) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState("");
 
-  const downloadQr = async () => {
-    const wrap = qrWrapRef.current;
-    const svg = wrap?.querySelector("svg") as SVGSVGElement | null;
-    if (!svg) return;
-
-    await downloadSvgAsPng(svg, `QR_${ticketCode || "ticket"}.png`);
-  };
-
-  // ✅ QR SVG를 base64(data-url)로 만들어 서버(image)에 저장 (mock에서 재방문/목록용)
-  useEffect(() => {
+  const downloadQrOnly = useCallback(async () => {
     if (!ticketCode) return;
-    if (busy) return;
-    if (qrImageSrc) return;
 
-    const timer = setTimeout(async () => {
-      const wrap = qrWrapRef.current;
-      const svg = wrap?.querySelector("svg") as SVGSVGElement | null;
-      if (!svg) return;
+    setError("");
+    setDownloading(true);
+    try {
+      const svg = wrapRef.current?.querySelector("svg") as SVGSVGElement | null;
+      if (!svg) throw new Error("QR 요소를 찾지 못했습니다.");
 
-      const dataUrl = svgToDataUrl(svg);
-      setQrImageSrc(dataUrl);
+      const file = await svgToPngFile(svg, `QR_${ticketCode}.png`);
 
-      const base64Only = dataUrl.split(",")[1] ?? "";
-
-      try {
-        await updateExhibitionByCode(ticketCode, { image: base64Only } as any);
-        await onReloadIssued();
-      } catch (e) {
-        console.error("자동 업로드 실패", e);
-      }
-    }, 120);
-
-    return () => clearTimeout(timer);
-  }, [ticketCode, busy, qrImageSrc, setQrImageSrc, onReloadIssued]);
+      const url = URL.createObjectURL(file);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: unknown) {
+      console.error(e);
+      setError(e instanceof Error ? e.message : "QR 다운로드 실패");
+    } finally {
+      setDownloading(false);
+    }
+  }, [ticketCode]);
 
   return (
-    <div className="loungeSubPanel" style={{ marginTop: 40 }}>
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 20 }}>
-        <div ref={qrWrapRef} style={{ background: "#fff", padding: 20, borderRadius: 16 }}>
-          {qrImageSrc ? (
-            <img src={normalizeImageToSrc(qrImageSrc)} alt="QR" style={{ width: 220, height: 220 }} />
-          ) : (
-            <QRCode value={qrValue} size={220} />
+    <div className="loungeSubPanel" style={{ textAlign: "left", marginTop: 16 }}>
+      <h3 className="loungeSubPanelTitle" style={{ marginTop: 0 }}>
+        발급된 QR
+      </h3>
+
+      <div style={{ display: "grid", gridTemplateColumns: "320px 1fr", gap: 18, alignItems: "start" }}>
+        <div
+          style={{
+            border: "1px solid rgba(255,255,255,0.12)",
+            borderRadius: 16,
+            padding: 16,
+            background: "rgba(255,255,255,0.03)",
+          }}
+        >
+          <div style={{ fontSize: 12, opacity: 0.7, marginBottom: 10 }}>TICKET CODE</div>
+          <div style={{ wordBreak: "break-all", fontWeight: 700, marginBottom: 12 }}>{ticketCode}</div>
+
+          <div
+            ref={wrapRef}
+            style={{
+              width: 240,
+              height: 240,
+              borderRadius: 14,
+              background: "#fff",
+              display: "grid",
+              placeItems: "center",
+              padding: 12,
+            }}
+          >
+            {/* ✅ 수정 화면에서도 항상 보임 */}
+            <QRCode value={ticketCode} size={220} />
+          </div>
+
+          <div className="loungeSubActions" style={{ marginTop: 12, justifyContent: "flex-start", gap: 10 }}>
+            <button className="loungeSubBtn" type="button" onClick={downloadQrOnly} disabled={busy || downloading}>
+              {downloading ? "다운로드 중..." : "QR 저장"}
+            </button>
+          </div>
+
+          {error && (
+            <div className="loungeNotice" style={{ marginTop: 12 }}>
+              {error}
+            </div>
           )}
         </div>
 
-        <div className="loungeSubActions" style={{ gap: 12 }}>
-          <button
-            className="loungeSubBtn"
-            onClick={() => {
-              navigator.clipboard.writeText(ticketCode);
-              alert("복사됨");
-            }}
-          >
-            코드 복사
-          </button>
-
-          <button className="loungeSubBtn" onClick={downloadQr} style={{ borderColor: "#fff" }}>
-            QR 저장
-          </button>
+        <div style={{ fontSize: 13, lineHeight: 1.6, opacity: 0.8 }}>
+          <div style={{ marginBottom: 8 }}>
+            - QR 표시는 서버 이미지가 아니라 <b>ticketCode</b>로 생성합니다. (수정/새로고침/권한 이슈 영향 없음)
+          </div>
         </div>
       </div>
     </div>

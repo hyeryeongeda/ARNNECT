@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Canvas } from "@react-three/fiber";
 
 import HoverModel from "../../shared/ui/three/HoverModel";
+import IntroArtworkGrid from "./IntroArtworkGrid";
 import "./homemobile.css";
 
 type ShapeType = "knot" | "sphere" | "box" | "octahedron" | "torus";
@@ -21,11 +22,9 @@ export default function HomeMobile() {
 
   const snapRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-
-  // 스크롤 동기화 루프 방지
+  
+  // ✅ 스크롤 루프(서로 무한 호출) 방지용 Ref
   const syncingRef = useRef(false);
-  // 스크롤 이벤트 rAF 스로틀
-  const rafRef = useRef<number | null>(null);
 
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -36,19 +35,33 @@ export default function HomeMobile() {
       { key: "search", index: "02", label: "Search", sub: "Inspiration", path: "/search", shape: "sphere" },
       { key: "feed", index: "03", label: "Feed", sub: "Share World", path: "/feed", shape: "box" },
       { key: "lounge", index: "04", label: "Lounge", sub: "Connect", path: "/lounge", shape: "torus" },
-      // ✅ routes.tsx(B안) 기준: /members/me (index가 feed로 리다이렉트)
       { key: "profile", index: "05", label: "Archive", sub: "Profile", path: "/members/me", shape: "sphere" },
     ],
     []
   );
 
-  // 기존 Navbar 햄버거(id="menu4") 트리거
+  // 1) 네비바 표시/숨김 로직
+  useEffect(() => {
+    const commonNavbar = document.querySelector(".nav") as HTMLElement;
+    if (commonNavbar) {
+      if (activeIndex === 0) {
+        commonNavbar.style.opacity = "1";
+        commonNavbar.style.pointerEvents = "auto";
+        commonNavbar.style.transition = "opacity 0.4s ease";
+      } else {
+        commonNavbar.style.opacity = "0";
+        commonNavbar.style.pointerEvents = "none";
+      }
+    }
+  }, [activeIndex]);
+
+  // Navbar 햄버거 트리거
   const handleMenuTrigger = () => {
     const navbarMenuBtn = document.getElementById("menu4");
     if (navbarMenuBtn) navbarMenuBtn.click();
-    else console.warn("Navbar menu button (#menu4) not found.");
   };
 
+  // 특정 인덱스로 이동 (버튼 클릭 시)
   const scrollToIndex = (idx: number) => {
     const snap = snapRef.current;
     const menu = menuRef.current;
@@ -56,159 +69,118 @@ export default function HomeMobile() {
 
     const clamped = Math.max(0, Math.min(idx, sections.length - 1));
 
-    // 메인 스크롤은 섹션 단위(100dvh) 스냅이므로 clientHeight 기준
-    const topSnap = clamped * snap.clientHeight;
-
-    // 메뉴는 하단 25% 영역이므로 clientHeight 기준
-    const topMenu = clamped * menu.clientHeight;
-
-    syncingRef.current = true;
-    snap.scrollTo({ top: topSnap, behavior: "auto" });
-    menu.scrollTo({ top: topMenu, behavior: "auto" });
-    syncingRef.current = false;
+    syncingRef.current = true; // 동기화 락 걸기
+    snap.scrollTo({ top: clamped * snap.clientHeight, behavior: "auto" });
+    menu.scrollTo({ top: clamped * menu.clientHeight, behavior: "auto" });
+    
+    // 잠시 후 락 해제
+    setTimeout(() => { syncingRef.current = false; }, 100);
 
     setActiveIndex(clamped);
   };
 
   /**
-   * ✅ 핵심 1) 메인(snap) 스크롤 → 메뉴(menu) 스크롤을 "실시간 비율 매핑"으로 동기화
+   * ✅ 핵심: 양방향 스크롤 동기화 로직
+   * 메인 화면을 밀면 텍스트가 따라오고, 텍스트를 밀면 메인 화면이 따라옵니다.
    */
   useEffect(() => {
     const snap = snapRef.current;
     const menu = menuRef.current;
     if (!snap || !menu) return;
 
-    const syncMenuFromSnap = () => {
-      if (syncingRef.current) return;
+    // 1. 메인(Snap) -> 메뉴(Menu) 동기화
+    const handleSnapScroll = () => {
+      if (syncingRef.current) return; // 락이 걸려있으면 무시
+      syncingRef.current = true;      // 락 걸기
 
-      if (rafRef.current != null) return;
-      rafRef.current = window.requestAnimationFrame(() => {
-        rafRef.current = null;
+      // 메인 스크롤 비율 계산
+      const ratio = snap.scrollTop / (snap.scrollHeight - snap.clientHeight);
+      // 메뉴 스크롤 위치 적용
+      if (menu.scrollHeight > menu.clientHeight) {
+         menu.scrollTop = ratio * (menu.scrollHeight - menu.clientHeight);
+      }
 
-        const snapMax = snap.scrollHeight - snap.clientHeight;
-        const menuMax = menu.scrollHeight - menu.clientHeight;
-        if (snapMax <= 0 || menuMax <= 0) return;
+      // 인덱스 업데이트
+      const idx = Math.round(snap.scrollTop / snap.clientHeight);
+      if (idx !== activeIndex) setActiveIndex(idx);
 
-        // 비율 매핑
-        const ratio = menuMax / snapMax;
-
-        syncingRef.current = true;
-        menu.scrollTop = snap.scrollTop * ratio;
-        syncingRef.current = false;
-
-        // activeIndex는 snap 위치로 계산(한 박자 늦는 IO 제거)
-        const idx = Math.round(snap.scrollTop / Math.max(1, snap.clientHeight));
-        setActiveIndex(Math.max(0, Math.min(idx, sections.length - 1)));
-      });
+      syncingRef.current = false;     // 락 해제
     };
 
-    snap.addEventListener("scroll", syncMenuFromSnap, { passive: true });
-    // 초기 동기화 1회
-    syncMenuFromSnap();
+    // 2. 메뉴(Menu) -> 메인(Snap) 동기화
+    const handleMenuScroll = () => {
+      if (syncingRef.current) return;
+      syncingRef.current = true;
+
+      // 메뉴 스크롤 비율 계산
+      const ratio = menu.scrollTop / (menu.scrollHeight - menu.clientHeight);
+      // 메인 스크롤 위치 적용
+      if (snap.scrollHeight > snap.clientHeight) {
+        snap.scrollTop = ratio * (snap.scrollHeight - snap.clientHeight);
+      }
+
+      // (선택) 메뉴 스크롤 시에도 인덱스 업데이트
+      // const idx = Math.round(snap.scrollTop / snap.clientHeight);
+      // if (idx !== activeIndex) setActiveIndex(idx);
+
+      syncingRef.current = false;
+    };
+
+    snap.addEventListener("scroll", handleSnapScroll, { passive: true });
+    menu.addEventListener("scroll", handleMenuScroll, { passive: true });
 
     return () => {
-      snap.removeEventListener("scroll", syncMenuFromSnap);
-      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+      snap.removeEventListener("scroll", handleSnapScroll);
+      menu.removeEventListener("scroll", handleMenuScroll);
     };
-  }, [sections.length]);
+  }, [activeIndex, sections.length]); // 의존성
 
-  /**
-   * ✅ 핵심 2) 메뉴(menu) 스크롤 → 메인(snap)도 같은 비율로 따라가게(선택)
-   * - 사용자가 오른쪽 하단 메뉴를 직접 스크롤할 때도 메인이 같이 움직임
-   */
-  useEffect(() => {
-    const snap = snapRef.current;
-    const menu = menuRef.current;
-    if (!snap || !menu) return;
-
-    const syncSnapFromMenu = () => {
-      if (syncingRef.current) return;
-
-      const snapMax = snap.scrollHeight - snap.clientHeight;
-      const menuMax = menu.scrollHeight - menu.clientHeight;
-      if (snapMax <= 0 || menuMax <= 0) return;
-
-      const ratio = snapMax / menuMax;
-
-      syncingRef.current = true;
-      snap.scrollTop = menu.scrollTop * ratio;
-      syncingRef.current = false;
-
-      const idx = Math.round(menu.scrollTop / Math.max(1, menu.clientHeight));
-      setActiveIndex(Math.max(0, Math.min(idx, sections.length - 1)));
-    };
-
-    menu.addEventListener("scroll", syncSnapFromMenu, { passive: true });
-    return () => menu.removeEventListener("scroll", syncSnapFromMenu);
-  }, [sections.length]);
-
-  /**
-   * 리사이즈 시에도 현재 activeIndex 기준으로 정렬(튐 방지)
-   */
-  useEffect(() => {
-    const onResize = () => {
-      scrollToIndex(activeIndex);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeIndex]);
+  const uiClass = activeIndex === 0 ? "ui-transition hidden-on-intro" : "ui-transition visible-on-content";
 
   return (
     <div className="mobile-wrapper">
-      {/* 1) Fixed background lines */}
-      <div className="fixed-lines" aria-hidden="true">
+      {/* 배경 라인 */}
+      <div className={`fixed-lines ${uiClass}`} aria-hidden="true">
         <div className="line-vertical-center" />
         <div className="line-horizontal-top" />
         <div className="line-horizontal-bottom" />
       </div>
 
-      {/* 2) Fixed header (Top 25%) */}
-      <header className="fixed-header">
-        <div
-          className="header-left"
-          onClick={() => navigate("/feed")}
-          style={{ cursor: "pointer" }}
-        >
+      {/* 내부 헤더 */}
+      <header className={`fixed-header ${uiClass}`}>
+        <div className="header-left" onClick={() => navigate("/feed")}>
           <div className="logo-box">
-            <span>
-              THE
-              <br />
-              ANNECT
-            </span>
+            <span>THE<br />ANNECT</span>
           </div>
         </div>
-
-        <div
-          className="header-right"
-          onClick={handleMenuTrigger}
-          style={{ cursor: "pointer" }}
-        >
+        <div className="header-right" onClick={handleMenuTrigger}>
           <div className="hamburger" />
         </div>
       </header>
 
-      {/* 3) Main snap scroll (full screen pages) */}
+      {/* 메인 스크롤 영역 */}
       <div ref={snapRef} className="snap-container">
         {sections.map((item, i) => (
-          <section
-            key={item.key}
-            className="snap-section"
-            // 섹션 클릭 시 이동(00은 null)
-            onClick={() => item.path && navigate(item.path)}
-          >
-            {/* 3D middle area (25% ~ 75%) */}
+          <section key={item.key} className="snap-section">
+            
+            {/* 첫 화면 전용: 배경 사진 꽉 채우기 */}
+            {item.key === "intro" && (
+              <div className="intro-full-bg">
+                <IntroArtworkGrid count={16} onClickArtwork={(id) => navigate(`/artworks/${id}`)} />
+                <div className="vignette-overlay" />
+              </div>
+            )}
+
+            {/* 3D 모델 영역 (첫 화면 제외) */}
             <div className="model-area">
-              <Canvas camera={{ position: [0, 0, 14], fov: 35 }} dpr={[1, 2]}>
+              <Canvas className="homeCanvas" camera={{ position: [0, 0, 14], fov: 35 }}>
                 <ambientLight intensity={0.8} />
                 <pointLight position={[10, 10, 10]} intensity={1.5} />
-                <pointLight position={[-10, -10, -10]} intensity={0.5} />
                 <Suspense fallback={null}>
                   <group rotation={[0.5, 0.5, 0]} scale={0.55}>
-                    <HoverModel
-                      color={i === 0 ? "#ffffff" : "#d0d0d0"}
-                      shape={item.shape}
-                    />
+                    {i !== 0 && (
+                      <HoverModel color="#d0d0d0" shape={item.shape} />
+                    )}
                   </group>
                 </Suspense>
               </Canvas>
@@ -217,30 +189,28 @@ export default function HomeMobile() {
         ))}
       </div>
 
-      {/* 4) Fixed footer (Bottom 25%) */}
-      <footer className="fixed-footer">
-        {/* Left bottom: 고정(스크롤 동참 X) */}
-        <div className="footer-left" aria-hidden="true">
+      {/* 하단 푸터 (메뉴 포함) */}
+      <footer className={`fixed-footer ${uiClass}`}>
+        <div className="footer-left">
           <div className="scroll-content">
             <span className="scroll-text">SCROLL</span>
             <div className="scroll-line" />
           </div>
         </div>
 
-        {/* Right bottom: 자체 스크롤(하지만 메인과 같은 속도로 동기화) */}
         <div className="footer-right">
+          {/* 하단 메뉴 스크롤러 */}
           <div ref={menuRef} className="menu-scroller">
             {sections.map((item, idx) => (
               <div
                 key={item.key}
                 className={`menu-item ${idx === activeIndex ? "active" : ""}`}
                 onClick={(e) => {
-                  // 메뉴 클릭은 스크롤 이동(필요하면 path 이동도 가능)
                   e.stopPropagation();
-                  scrollToIndex(idx);
+                  // 활성 상태면 메뉴 열기, 아니면 이동
+                  if (idx === activeIndex) handleMenuTrigger();
+                  else scrollToIndex(idx);
                 }}
-                role="button"
-                tabIndex={0}
               >
                 <span className="index-text">{item.index}</span>
                 <h2 className="main-title">{item.label}</h2>
@@ -248,17 +218,7 @@ export default function HomeMobile() {
               </div>
             ))}
           </div>
-
-          {/* 선택: active 섹션을 눌렀을 때 실제 페이지 이동을 원하면 아래 버튼 같은 UX로 */}
-          <button
-            type="button"
-            className="menu-enter"
-            onClick={(e) => {
-              e.stopPropagation();
-              const target = sections[activeIndex]?.path;
-              if (target) navigate(target);
-            }}
-          >
+          <button className="menu-enter" onClick={() => sections[activeIndex].path && navigate(sections[activeIndex].path!)}>
             ENTER
           </button>
         </div>

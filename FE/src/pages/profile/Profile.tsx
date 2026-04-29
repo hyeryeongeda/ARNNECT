@@ -1,6 +1,7 @@
 // FE/src/pages/profile/Profile.tsx
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
+
 import ProfileHeader from "./components/ProfileHeader";
 import "./profile.css";
 
@@ -17,7 +18,8 @@ export default function Profile() {
   const { memberUuid } = useParams(); // routes.tsx: ":memberUuid"
   const profileId = memberUuid ?? "";
 
-  const authUser = useAuthStore((s) => s.user); // { memberUuid, name } | null
+  const authUser = useAuthStore((s) => s.user); // { memberUuid, ... } | null
+  const appRole = useAuthStore((s) => s.role); // "general" | "artist"
 
   const isOwner = useMemo(() => {
     if (profileId === "me") return true;
@@ -26,17 +28,16 @@ export default function Profile() {
   }, [profileId, authUser?.memberUuid]);
 
   const [profile, setProfile] = useState<ProfileModel | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // 요청 순서 관리(빠르게 라우트 이동할 때 오래된 응답 무시)
+  // 빠른 라우팅 이동 시 오래된 응답 무시
   const reqSeq = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     const mySeq = ++reqSeq.current;
 
-    // 요청 시작 상태 초기화
     setLoading(true);
     setError(null);
     setProfile(null);
@@ -45,7 +46,6 @@ export default function Profile() {
       try {
         if (!profileId) throw new Error("프로필 ID가 없습니다.");
 
-        // 내 프로필
         if (profileId === "me") {
           const p = await profileApi.getMyProfile();
           if (cancelled || reqSeq.current !== mySeq) return;
@@ -53,7 +53,7 @@ export default function Profile() {
           return;
         }
 
-        // 타인 프로필: artist → 실패 시 user fallback
+        // 타인 프로필: artist -> user fallback
         try {
           const a = await profileApi.getArtistProfile(profileId);
           if (cancelled || reqSeq.current !== mySeq) return;
@@ -67,9 +67,7 @@ export default function Profile() {
         if (cancelled || reqSeq.current !== mySeq) return;
         setError(e instanceof Error ? e.message : "프로필 로딩 실패");
       } finally {
-        if (!cancelled && reqSeq.current === mySeq) {
-          setLoading(false);
-        }
+        if (!cancelled && reqSeq.current === mySeq) setLoading(false);
       }
     })();
 
@@ -79,7 +77,12 @@ export default function Profile() {
   }, [profileId]);
 
   const navigate = useNavigate();
-  const goWrite = () => navigate("/posts/create");
+
+  const goWrite = () => {
+    // ✅ 로그인/role은 Guard가 members 라우트를 감싸고 있어서 여기선 role만 분기하면 됨
+    if (appRole === "artist") navigate("/artworks/create");
+    else navigate("/reviews/create");
+  };
 
   if (loading) {
     return (
@@ -92,8 +95,7 @@ export default function Profile() {
   if (error) return <div className="profile-error">{error}</div>;
   if (!profile) return <div className="profile-error">프로필을 찾을 수 없습니다.</div>;
 
-  // role 값이 "ARTIST" 또는 "artist" 등으로 올 수 있어서 방어적으로 처리
-  const viewedIsArtist = String((profile as any).role ?? "").toLowerCase() === "artist";
+  const viewedIsArtist = profile.role === "ARTIST";
   const themeClass = viewedIsArtist ? "theme-artist" : "theme-user";
 
   return (
@@ -104,20 +106,25 @@ export default function Profile() {
 
         <div className="profile-tabs-wrapper">
           <nav className="profile-tabs">
-            <NavLink
-              to="feed"
-              className={({ isActive }) => `profile-tab ${isActive ? "active" : ""}`}
-            >
+            <NavLink to="feed" className={({ isActive }) => `profile-tab ${isActive ? "active" : ""}`}>
               피드
             </NavLink>
 
             {viewedIsArtist ? (
-              <NavLink
-                to="portfolio"
-                className={({ isActive }) => `profile-tab ${isActive ? "active" : ""}`}
-              >
-                포트폴리오
-              </NavLink>
+              <>
+                <NavLink
+                  to="portfolio"
+                  className={({ isActive }) => `profile-tab ${isActive ? "active" : ""}`}
+                >
+                  포트폴리오
+                </NavLink>
+                <NavLink
+                  to="fanletters"
+                  className={({ isActive }) => `profile-tab ${isActive ? "active" : ""}`}
+                >
+                  팬레터
+                </NavLink>
+              </>
             ) : (
               <NavLink
                 to="collection"
@@ -133,6 +140,7 @@ export default function Profile() {
           <Outlet context={{ profile, isOwner } as ProfileOutletContext} />
         </main>
 
+        {/* ✅ 내 프로필에서만 + 노출, 클릭 시 role에 따라 create 라우팅 */}
         {isOwner && (
           <button type="button" className="profile-fab" onClick={goWrite}>
             +

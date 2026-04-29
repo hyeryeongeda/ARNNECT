@@ -1,68 +1,32 @@
 // FE/src/pages/lounge/user/collectbook/CollectBookScan.tsx
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BrowserMultiFormatReader, type IScannerControls } from "@zxing/browser";
 import type { Result } from "@zxing/library";
 import { NotFoundException } from "@zxing/library";
 import "../../lounge.css";
-import { addCollectBookItem } from "../../../../features/collectbook/storage";
-import { getExhibitionByCode, redeemTicket } from "../../../../features/tickets/api";
-import { useAuthStore } from "../../../../features/auth/store"; // ✅ 추가
+
+import { useAuthStore } from "../../../../features/auth/store";
+import { apiTicketScan, apiCollectBookList } from "../../../../features/collectbook/api/real";
+import type { CollectBookResponse } from "../../../../features/tickets/api/realTickets";
 
 type Step = "scan" | "preview";
-type Visibility = "private" | "public";
-
-type Exhibition = {
-  title?: string;
-  place?: string;
-  startDate?: string;
-  endDate?: string;
-  posterUrl?: string;
-};
-
-type FormState = {
-  memo: string;
-  visitedAt: string;
-  visibility: Visibility;
-};
-
-function todayYYYYMMDD() {
-  const d = new Date();
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
 
 function extractTicketCode(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
   try {
-    const parsed = JSON.parse(trimmed) as unknown;
-    if (parsed && typeof parsed === "object") {
-      const obj = parsed as Record<string, unknown>;
-      const v =
-        (typeof obj.ticket_code === "string" && obj.ticket_code) ||
-        (typeof obj.ticketCode === "string" && obj.ticketCode) ||
-        (typeof obj.code === "string" && obj.code);
-      if (v) return v.trim();
-    }
+    const parsed = JSON.parse(trimmed) as any;
+    const v = parsed?.ticket_code || parsed?.ticketCode || parsed?.code;
+    if (typeof v === "string" && v.trim()) return v.trim();
   } catch {}
 
   try {
     const url = new URL(trimmed);
-    const v =
-      url.searchParams.get("ticket_code") ||
-      url.searchParams.get("ticketCode") ||
-      url.searchParams.get("code");
+    const v = url.searchParams.get("ticket") || url.searchParams.get("ticket_code") || url.searchParams.get("ticketCode");
     if (v) return v.trim();
   } catch {}
-
-  const m =
-    trimmed.match(/ticket[_-]?code\s*[:=]\s*([A-Za-z0-9_-]+)/i) ||
-    trimmed.match(/code\s*[:=]\s*([A-Za-z0-9_-]+)/i);
-  if (m?.[1]) return m[1].trim();
 
   return trimmed;
 }
@@ -73,19 +37,38 @@ function getErrorMessage(e: unknown, fallback: string) {
   return fallback;
 }
 
-function normalizeExhibition(data: unknown): Exhibition | null {
-  if (!data || typeof data !== "object") return null;
+// ✅ KST 기준 YYYY-MM-DD
+function ymdKstFromIso(iso?: string) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return fmt.format(d); // "2026-02-08"
+}
 
-  const obj = data as Record<string, unknown>;
-  const pickStr = (v: unknown) => (typeof v === "string" ? v : undefined);
+function todayYmdKst() {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return fmt.format(new Date());
+}
 
-  return {
-    title: pickStr(obj.title),
-    place: pickStr(obj.place),
-    startDate: pickStr(obj.startDate) ?? pickStr(obj.start_date) ?? pickStr(obj.start),
-    endDate: pickStr(obj.endDate) ?? pickStr(obj.end_date) ?? pickStr(obj.end),
-    posterUrl: pickStr(obj.posterUrl) ?? pickStr(obj.poster_url),
-  };
+function pickLatestForCode(list: CollectBookResponse[], code: string) {
+  const items = list.filter((x) => x.ticketCode === code);
+  items.sort((a, b) => {
+    const ta = new Date((a as any)?.createdAt ?? 0).getTime();
+    const tb = new Date((b as any)?.createdAt ?? 0).getTime();
+    return tb - ta;
+  });
+  return items[0] ?? null;
 }
 
 export default function CollectBookScan() {
@@ -94,33 +77,27 @@ export default function CollectBookScan() {
   const controlsRef = useRef<IScannerControls | null>(null);
   const lockedRef = useRef(false);
 
-  // ✅ 로그인 유저 UUID (ownerUuid로 저장)
   const ownerUuid = useAuthStore((s) => s.user?.memberUuid ?? "");
+  const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
 
   const [step, setStep] = useState<Step>("scan");
   const [error, setError] = useState("");
-
   const [ticketCode, setTicketCode] = useState("");
-  const [exhibition, setExhibition] = useState<Exhibition | null>(null);
-  const [scannedAt, setScannedAt] = useState<string>("");
-
-  const [form, setForm] = useState<FormState>({
-    memo: "",
-    visitedAt: todayYYYYMMDD(),
-    visibility: "private",
-  });
-
   const [busy, setBusy] = useState(false);
   const [scannerReady, setScannerReady] = useState(false);
-  const [loadingExhibition, setLoadingExhibition] = useState(false);
 
-  // ✅ ownerUuid까지 있어야 로컬 저장 가능
-  const canRegister = useMemo(() => !!ticketCode && !!ownerUuid && !busy, [ticketCode, ownerUuid, busy]);
+  // ✅ 오늘 이미 같은 QR을 등록했는지
+  const [duplicateToday, setDuplicateToday] = useState(false);
+
+  const canRegister = useMemo(
+    () => !!ticketCode && !!ownerUuid && !busy && !duplicateToday,
+    [ticketCode, ownerUuid, busy, duplicateToday],
+  );
 
   useEffect(() => {
     if (step !== "scan") return;
 
-    let isActive = true;
+    let alive = true;
     lockedRef.current = false;
 
     const codeReader = new BrowserMultiFormatReader();
@@ -131,27 +108,21 @@ export default function CollectBookScan() {
       } catch {} finally {
         controlsRef.current = null;
       }
-
       const videoEl = videoRef.current;
       const stream = videoEl?.srcObject;
-
-      if (stream instanceof MediaStream) {
-        stream.getTracks().forEach((t) => t.stop());
-      }
+      if (stream instanceof MediaStream) stream.getTracks().forEach((t) => t.stop());
       if (videoEl) videoEl.srcObject = null;
     };
 
     const onDecode = async (result: Result | undefined, err: unknown, controls: IScannerControls) => {
-      if (!isActive) return;
+      if (!alive) return;
       if (err && !(err instanceof NotFoundException)) {}
 
       if (!result || lockedRef.current) return;
 
-      const raw = result.getText();
-      const code = extractTicketCode(raw);
-
+      const code = extractTicketCode(result.getText());
       if (!code) {
-        setError("QR에서 ticket_code를 읽지 못했습니다.");
+        setError("QR에서 ticketCode를 읽지 못했습니다.");
         return;
       }
 
@@ -161,22 +132,7 @@ export default function CollectBookScan() {
 
       setError("");
       setTicketCode(code);
-      setScannedAt(new Date().toISOString());
       setStep("preview");
-
-      setLoadingExhibition(true);
-      try {
-        const data = (await getExhibitionByCode(code)) as unknown;
-        const ex = normalizeExhibition(data) ?? (data as Exhibition);
-        if (!isActive) return;
-        setExhibition(ex);
-      } catch (e: unknown) {
-        if (!isActive) return;
-        setExhibition(null);
-        setError(getErrorMessage(e, "전시 정보를 불러오지 못했습니다. (그래도 티켓 등록은 가능합니다)"));
-      } finally {
-        if (isActive) setLoadingExhibition(false);
-      }
     };
 
     (async () => {
@@ -188,63 +144,97 @@ export default function CollectBookScan() {
 
         const controls = await codeReader.decodeFromVideoDevice(undefined, videoEl, onDecode);
         controlsRef.current = controls;
-
         setScannerReady(true);
       } catch (e: unknown) {
-        if (!isActive) return;
+        if (!alive) return;
         setError(getErrorMessage(e, "카메라 접근 실패(HTTPS/권한 확인 필요)"));
       }
     })();
 
     return () => {
-      isActive = false;
+      alive = false;
       setScannerReady(false);
       stopCameraFully();
     };
   }, [step]);
 
+  // ✅ preview에 들어오면 “오늘 동일 ticketCode 등록 여부” 미리 계산
+  useEffect(() => {
+    if (step !== "preview") return;
+    if (!isLoggedIn || !ownerUuid || !ticketCode) {
+      setDuplicateToday(false);
+      return;
+    }
+
+    let alive = true;
+
+    (async () => {
+      try {
+        const list = await apiCollectBookList(ownerUuid);
+        if (!alive) return;
+
+        const today = todayYmdKst();
+        const exists = Array.isArray(list)
+          ? list.some((x) => x.ticketCode === ticketCode && ymdKstFromIso((x as any)?.createdAt) === today)
+          : false;
+
+        setDuplicateToday(exists);
+        if (exists) setError("같은 QR은 하루에 한 번만 등록 가능합니다.");
+      } catch {
+        // 리스트 조회 실패는 등록을 막을지 말지 정책인데,
+        // 여기서는 UX 상 '버튼은 열어두고' register에서 재검증하는 형태로 둠
+        if (!alive) return;
+        setDuplicateToday(false);
+      }
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, [step, ticketCode, isLoggedIn, ownerUuid]);
+
   const reset = () => {
     setError("");
     setTicketCode("");
-    setExhibition(null);
-    setScannedAt("");
-    setForm({ memo: "", visitedAt: todayYYYYMMDD(), visibility: "private" });
     setBusy(false);
-    setLoadingExhibition(false);
+    setDuplicateToday(false);
     lockedRef.current = false;
     setStep("scan");
   };
 
   const register = async () => {
-    if (!ownerUuid) {
+    if (!isLoggedIn || !ownerUuid) {
       setError("로그인이 필요합니다.");
       return;
     }
-    if (!canRegister) return;
+    if (!ticketCode) return;
 
     setBusy(true);
     setError("");
 
     try {
-      await redeemTicket({
-        ticket_code: ticketCode,
-        memo: form.memo.trim() || undefined,
-        visitedAt: form.visitedAt,
-        visibility: form.visibility,
-      });
+      // ✅ 최종 재검증(레이스 방지)
+      const listBefore = await apiCollectBookList(ownerUuid);
+      const today = todayYmdKst();
+      const existsToday = Array.isArray(listBefore)
+        ? listBefore.some((x) => x.ticketCode === ticketCode && ymdKstFromIso((x as any)?.createdAt) === today)
+        : false;
 
-      // ✅ 로컬 저장 (ownerUuid 필수 포함)
-      const saved = addCollectBookItem({
-        ownerUuid, // ✅ 추가 (TS 에러 해결)
-        ticketCode,
-        exhibition: exhibition ?? {},
-        memo: form.memo.trim() || undefined,
-        visitedAt: form.visitedAt,
-        visibility: form.visibility,
-        scannedAt: scannedAt || new Date().toISOString(),
-      });
+      if (existsToday) {
+        setDuplicateToday(true);
+        setError("같은 QR은 하루에 한 번만 등록 가능합니다.");
+        return;
+      }
 
-      nav(`/lounge/collectbook/${saved.id}`, { replace: true });
+      await apiTicketScan(ticketCode);
+
+      // ✅ 등록 직후 최신 레코드 찾고, 그 createdAt으로 상세 고정
+      const listAfter = await apiCollectBookList(ownerUuid);
+      const latest = Array.isArray(listAfter) ? pickLatestForCode(listAfter, ticketCode) : null;
+      const at = latest && (latest as any)?.createdAt ? encodeURIComponent(String((latest as any).createdAt)) : "";
+
+      const url = `/lounge/collectbook/${encodeURIComponent(ticketCode)}${at ? `?at=${at}` : ""}`;
+      nav(url, { replace: true });
     } catch (e: unknown) {
       setError(getErrorMessage(e, "등록 실패"));
     } finally {
@@ -265,9 +255,6 @@ export default function CollectBookScan() {
         {step === "scan" && (
           <div className="loungeSubPanel">
             <h2 className="loungeSubPanelTitle">QR을 스캔하세요</h2>
-            <p className="loungeSubHint">
-              스캔 단계에서는 코드를 생성하지 않고, QR에서 <strong>ticket_code를 읽기만</strong> 합니다.
-            </p>
 
             {scannerReady && (
               <div className="loungeSubHint" style={{ marginTop: 8 }}>
@@ -295,83 +282,15 @@ export default function CollectBookScan() {
 
         {step === "preview" && (
           <div className="loungeSubPanel">
-            <h2 className="loungeSubPanelTitle">전시 정보 확인</h2>
+            <h2 className="loungeSubPanelTitle">티켓 확인</h2>
 
             <p className="loungeSubHint">
-              <strong>ticket_code</strong>: {ticketCode}
-              <br />
-              {loadingExhibition ? (
-                <>
-                  <strong>전시</strong>: 불러오는 중...
-                </>
-              ) : (
-                <>
-                  <strong>전시</strong>: {exhibition?.title ?? "-"}
-                  <br />
-                  <strong>장소</strong>: {exhibition?.place ?? "-"}
-                  <br />
-                  <strong>기간</strong>: {exhibition?.startDate ?? "-"} ~ {exhibition?.endDate ?? "-"}
-                </>
-              )}
+              <strong>ticketCode</strong>: {ticketCode}
             </p>
 
-            {!loadingExhibition && exhibition?.posterUrl && (
-              <div style={{ marginTop: 12 }}>
-                <img
-                  src={exhibition.posterUrl}
-                  alt="poster"
-                  style={{
-                    width: "100%",
-                    maxWidth: 520,
-                    borderRadius: 14,
-                    border: "1px solid rgba(255,255,255,0.14)",
-                  }}
-                />
-              </div>
+            {duplicateToday && (
+              <div className="loungeNotice">같은 QR은 하루에 한 번만 등록 가능합니다.</div>
             )}
-
-            <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
-              <label>
-                <div className="loungeSubHint">메모(선택)</div>
-                <textarea
-                  value={form.memo}
-                  onChange={(e) => setForm((p) => ({ ...p, memo: e.target.value }))}
-                  rows={3}
-                  style={textareaStyle}
-                />
-              </label>
-
-              <label>
-                <div className="loungeSubHint">관람일</div>
-                <input
-                  type="date"
-                  value={form.visitedAt}
-                  onChange={(e) => setForm((p) => ({ ...p, visitedAt: e.target.value }))}
-                  style={inputStyle}
-                />
-              </label>
-
-              {/* ✅ 공개/비공개 선택: 토글 UI로 확실히 보이게 */}
-              <div>
-                <div className="loungeSubHint">공개 설정</div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 6 }}>
-                  <button
-                    type="button"
-                    onClick={() => setForm((p) => ({ ...p, visibility: "private" }))}
-                    style={segBtnStyle(form.visibility === "private")}
-                  >
-                    비공개
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setForm((p) => ({ ...p, visibility: "public" }))}
-                    style={segBtnStyle(form.visibility === "public")}
-                  >
-                    공개
-                  </button>
-                </div>
-              </div>
-            </div>
 
             {error && <div className="loungeNotice">{error}</div>}
 
@@ -380,7 +299,7 @@ export default function CollectBookScan() {
                 다시 스캔
               </button>
               <button className="loungeSubBtn" type="button" onClick={register} disabled={!canRegister}>
-                {busy ? "등록 중..." : "티켓 등록 후 디테일로"}
+                {busy ? "등록 중..." : "등록"}
               </button>
             </div>
           </div>
@@ -389,27 +308,3 @@ export default function CollectBookScan() {
     </main>
   );
 }
-
-const inputStyle: CSSProperties = {
-  width: "100%",
-  borderRadius: 12,
-  padding: 10,
-  border: "1px solid rgba(255,255,255,0.14)",
-  background: "rgba(255,255,255,0.05)",
-  color: "inherit",
-};
-
-const textareaStyle: CSSProperties = {
-  ...inputStyle,
-  resize: "vertical",
-};
-
-const segBtnStyle = (active: boolean): CSSProperties => ({
-  width: "100%",
-  borderRadius: 12,
-  padding: "10px 12px",
-  border: active ? "1px solid rgba(255,255,255,0.35)" : "1px solid rgba(255,255,255,0.14)",
-  background: active ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.05)",
-  color: "inherit",
-  fontWeight: 700,
-});

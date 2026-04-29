@@ -1,17 +1,16 @@
 // FE/src/pages/lounge/artist/qr/QrEntry.tsx
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import "./qr.css";
+import "../../lounge.css";
 
-import { listIssuedExhibitions, type ExhibitionByCodeResponse } from "../../../../features/tickets/api";
+import { useIssuedTickets } from "./useIssuedTickets";
+import { useAuthStore } from "../../../../features/auth/store";
+import { resolveMediaUrl } from "../../../../features/tickets/resolveTicketMedia";
 
 type PreviewItem = {
+  ticketId: number;
   ticketCode: string;
-  title: string;
-  place: string;
-  startDate: string;
-  endDate: string;
-  posterUrl?: string;
+  ticketImageName?: string;
 };
 
 export default function QrEntry() {
@@ -19,38 +18,32 @@ export default function QrEntry() {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [items, setItems] = useState<PreviewItem[]>([]);
 
-  const preview = useMemo(() => items.slice(0, 3), [items]);
+  const artistUuid = useAuthStore((s) => s.user?.memberUuid ?? "");
+  const { issued, reloadIssued } = useIssuedTickets(artistUuid);
+
+  const preview = useMemo<PreviewItem[]>(
+    () =>
+      issued.map((t) => ({
+        ticketId: t.ticketId,
+        ticketCode: t.ticketCode,
+        ticketImageName: (t as any).ticketImageName,
+      })),
+    [issued],
+  );
 
   useEffect(() => {
-    let alive = true;
+    if (!artistUuid) return;
 
+    let alive = true;
     (async () => {
       setBusy(true);
       setError("");
-
       try {
-        const list = await listIssuedExhibitions();
-        const arr = Array.isArray(list) ? (list as ExhibitionByCodeResponse[]) : [];
-
-        const normalized = arr
-          .map((x) => ({
-            ticketCode: x.ticket_code,
-            title: x.title ?? "",
-            place: x.place ?? "",
-            startDate: x.startDate ?? "",
-            endDate: x.endDate ?? "",
-            posterUrl: x.posterUrl,
-          }))
-          .filter((x) => !!x.ticketCode);
-
-        if (!alive) return;
-        setItems(normalized);
+        await reloadIssued();
       } catch (e) {
         if (!alive) return;
         setError(e instanceof Error ? e.message : "발급 목록을 불러오지 못했습니다.");
-        setItems([]);
       } finally {
         if (alive) setBusy(false);
       }
@@ -59,85 +52,71 @@ export default function QrEntry() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [artistUuid, reloadIssued]);
+
+  // ✅ 핵심: Lounge(ticket) 하위로 이동 (상대경로)
+  const goIssueNew = () => nav("issue");
+  const goIssueEdit = (ticketId: number) => nav(`issue?edit=${ticketId}`);
 
   return (
     <div className="qr-page">
-      <header className="qr-head">
-        <h1 className="qr-title">QR 발급</h1>
-        <p className="qr-sub">우측 하단 카메라 버튼을 눌러 QR 발급/수정 화면으로 이동하세요.</p>
-      </header>
-
-      {/* 상태 */}
       {busy && <div className="qr-state">불러오는 중...</div>}
       {!busy && error && <div className="qr-error">{error}</div>}
 
-      {/* 본문 */}
       {!busy && !error && preview.length === 0 ? (
         <section className="qr-empty">
           <div className="qr-empty-box">
-            <div className="qr-empty-icon">🧾</div>
             <div className="qr-empty-text">
-              아직 발급된 QR이 없습니다.
+              No QR tickets yet.
               <br />
-              카메라 버튼을 눌러 발급을 시작하세요.
+              Click below to register a QR ticket.
+            </div>
+            <div className="qr-empty-actions">
+              <button type="button" className="qr-primary" onClick={goIssueNew}>
+                Register QR
+              </button>
             </div>
           </div>
         </section>
       ) : (
         <section className="qr-preview">
           <div className="qr-preview-head">
-            <div className="qr-preview-title">최근 발급</div>
-            <button type="button" className="qr-link" onClick={() => nav("/tickets/issue")}>
-              전체 관리 →
-            </button>
+            <div className="qr-preview-title">My Tickets</div>
           </div>
 
           <div className="qr-preview-grid">
-            {preview.map((t) => (
-              <button
-                key={t.ticketCode}
-                type="button"
-                className="qr-card"
-                onClick={() => nav("/tickets/issue")}
-                aria-label={`${t.title} QR 관리로 이동`}
-              >
-                <div className="qr-card-top">
-                  <div className="qr-card-title">{t.title || "Untitled"}</div>
-                  <div className="qr-card-code">{t.ticketCode}</div>
-                </div>
+            {preview.map((t) => {
+              const ticketImg = resolveMediaUrl(t.ticketImageName);
 
-                <div className="qr-card-meta">
-                  <div>📍 {t.place || "-"}</div>
-                  <div>
-                    📅 {t.startDate || "-"} ~ {t.endDate || "-"}
-                  </div>
-                </div>
-
-                {t.posterUrl && (
-                  <img
-                    className="qr-card-poster"
-                    src={t.posterUrl}
-                    alt="poster"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).style.display = "none";
-                    }}
-                  />
-                )}
-              </button>
-            ))}
+              return (
+                <button
+                  key={t.ticketCode}
+                  type="button"
+                  className="qr-card"
+                  onClick={() => goIssueEdit(t.ticketId)}
+                  aria-label="Go to edit ticket"
+                >
+                  {ticketImg ? (
+                    <img
+                      className="qr-card-ticket"
+                      src={ticketImg}
+                      alt="ticket"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display = "none";
+                      }}
+                    />
+                  ) : (
+                    <div className="qr-card-fallback">No Preview</div>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </section>
       )}
 
-      {/* ✅ 우측 하단 카메라 FAB */}
-      <button
-        type="button"
-        className="qr-fab"
-        onClick={() => nav("/tickets/issue")}
-        aria-label="QR 발급/수정 화면으로 이동"
-      >
-        <span className="qr-fab-icon">📷</span>
+      <button type="button" className="qr-fab" onClick={goIssueNew} aria-label="Go to issue/edit QR">
+        <span className="qr-fab-icon">+</span>
       </button>
     </div>
   );
