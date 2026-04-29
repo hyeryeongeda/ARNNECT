@@ -1,17 +1,25 @@
 // FE/src/pages/profile/components/ProfileHeader.tsx
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import "../profile.css";
+
+import type { UpdateMyProfilePatch } from "../../../features/profile/api";
+import { profileApi } from "../../../features/profile/api";
 import { useAuthStore } from "../../../features/auth/store";
-import { profileApi } from "../../../features/profile/api"; // ✅ 추가: API 연결
 import { useBadgeStore } from "../../../features/badge/store";
+
 import basicProfile from "../../../assets/basicprofile.png";
 import type { ArtistProfile, UserProfile, Badge } from "../../../features/profile/types";
-import BadgePicker from "../../../features/badge/ui/BadgePicker";
 
+import ProfileEditModal from "./ProfileEditModal";
+import FanLetterSendModal from "../../../features/fanLetter/ui/FanLetterSendModal";
+
+// ✅ 프로필 전용 미디어 URL 리졸버
+import { resolveProfileMediaUrl } from "../../../features/profile/resolveProfileMedia";
 
 type ProfileModel = ArtistProfile | UserProfile;
 
-type Props = {
+type ProfileHeaderProps = {
   profile: ProfileModel;
   isOwner: boolean;
   onProfileUpdated: (next: ProfileModel) => void;
@@ -30,32 +38,45 @@ function clampFeaturedIds(profile: ProfileModel, max = 3) {
   return Array.from(new Set(ids)).slice(0, max);
 }
 
-export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Props) {
+const ID_TO_NO: Record<string, number> = {
+  review_lv1: 1,
+  review_lv2: 2,
+  review_lv3: 3,
+  ticket_lv1: 4,
+  ticket_lv2: 5,
+  ticket_lv3: 6,
+  social_lv1: 7,
+  social_lv2: 8,
+  social_lv3: 9,
+};
+
+const ID_TO_LABEL: Record<string, string> = {
+  review_lv1: "첫 리뷰",
+  review_lv2: "리뷰러",
+  review_lv3: "리뷰 마스터",
+  ticket_lv1: "첫 티켓",
+  ticket_lv2: "컬렉터",
+  ticket_lv3: "슈퍼 컬렉터",
+  social_lv1: "첫 팔로워",
+  social_lv2: "인기 유저",
+  social_lv3: "인플루언서",
+};
+
+function badgeImageSrc(id: string) {
+  const no = ID_TO_NO[id] ?? 1;
+  return `${import.meta.env.BASE_URL}badges/badges${no}.png`;
+}
+
+export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: ProfileHeaderProps) {
   const navigate = useNavigate();
 
   const { logout, role: viewerRole } = useAuthStore();
-  const { featured, setFeatured } = useBadgeStore();
+  const { setFeatured } = useBadgeStore();
 
   const [busy, setBusy] = useState(false);
-
-  // QnA
-  const [qnaOpen, setQnaOpen] = useState(false);
-  const [qnaMessage, setQnaMessage] = useState("");
-
-  // Edit
+  const [fanLetterOpen, setFanLetterOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [draftName, setDraftName] = useState(profile.name);
-  const [draftImageUrl, setDraftImageUrl] = useState(profile.imageUrl ?? "");
-  const [draftBio, setDraftBio] = useState(profile.bio ?? "");
-  const [draftGenre, setDraftGenre] = useState("");
 
-  // Badge Picker
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [draftFeaturedBadgeIds, setDraftFeaturedBadgeIds] = useState<string[]>(
-    () => clampFeaturedIds(profile, 3),
-  );
-
-  // Manage menu
   const [manageOpen, setManageOpen] = useState(false);
   const manageBtnRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -64,50 +85,41 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
   const isArtist = isArtistProfile(profile);
 
   const earnedBadges = useMemo<Badge[]>(() => profile.badges ?? [], [profile.badges]);
+  const initialFeaturedIds = useMemo(() => clampFeaturedIds(profile, 3), [profile]);
 
-  // Badge store -> draft sync (edit 중일 때만)
-  useEffect(() => {
-    if (editOpen) setDraftFeaturedBadgeIds(featured);
-  }, [featured, editOpen]);
-
-  // Header featured badges
   const featuredBadges = useMemo(() => {
     const ids = clampFeaturedIds(profile, 3);
     const map = new Map((profile.badges ?? []).map((b) => [b.id, b]));
-    return ids.map((id) => map.get(id)).filter(Boolean) as Badge[];
+
+    return ids
+      .map((id) => {
+        const fromServer = map.get(id);
+        if (fromServer) return fromServer;
+        return { id, label: ID_TO_LABEL[id] ?? id } as Badge;
+      })
+      .filter(Boolean) as Badge[];
   }, [profile]);
 
-  // Edit preview
-  const draftBadgeObjects = useMemo(() => {
-    const map = new Map(earnedBadges.map((b) => [b.id, b]));
-    return draftFeaturedBadgeIds.map((id) => map.get(id)).filter(Boolean) as Badge[];
-  }, [draftFeaturedBadgeIds, earnedBadges]);
-
-  const genre = useMemo(
-    () => (isArtist ? (profile as ArtistProfile).genre : undefined),
-    [isArtist, profile],
-  );
+  const genre = useMemo(() => (isArtist ? (profile as ArtistProfile).genre : undefined), [isArtist, profile]);
 
   const contactEnabled = useMemo(() => {
     if (!isArtist) return false;
     return (profile as ArtistProfile).contactEnabled !== false;
   }, [isArtist, profile]);
 
-  const canAskQnA = !isOwner && isArtist && contactEnabled && viewerRole === "general";
+  const canSendFanLetter = !isOwner && isArtist && contactEnabled && viewerRole === "general";
 
+  // ✅ 프로필 이미지: resolveProfileMediaUrl 적용
   const avatarSrc = useMemo(() => {
-    const url = (profile.imageUrl ?? "").trim();
-    if (!url || url === "null" || url === "undefined") return basicProfile;
-    return url;
+    const u = resolveProfileMediaUrl(profile.imageUrl ?? "");
+    return u ? u : basicProfile;
   }, [profile.imageUrl]);
 
-  // Manage menu focus
   useEffect(() => {
     if (manageOpen) firstMenuItemRef.current?.focus?.();
     else manageBtnRef.current?.focus?.();
   }, [manageOpen]);
 
-  // click outside / esc
   useEffect(() => {
     if (!manageOpen) return;
 
@@ -130,24 +142,41 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
     };
   }, [manageOpen]);
 
+  // ✅ targetId 보정 (id가 uuid가 아닐 수도 있는 케이스 방어)
+  const targetId = useMemo(() => {
+    return String((profile as any).id ?? (profile as any).memberUuid ?? "").trim();
+  }, [profile]);
+
   const toggleFollow = async () => {
+    if (busy) return;
     if (isOwner) return;
+    if (!targetId) return;
 
     const prev = profile;
 
-    // 낙관적 업데이트
-    const optimistic: ProfileModel = prev.isFollowing
-      ? { ...prev, isFollowing: false, followersCount: Math.max(0, prev.followersCount - 1) }
-      : { ...prev, isFollowing: true, followersCount: prev.followersCount + 1 };
+    const nextIsFollowing = !prev.isFollowing;
+    const nextFollowersCount = nextIsFollowing ? prev.followersCount + 1 : Math.max(0, prev.followersCount - 1);
+
+    const optimistic: ProfileModel = {
+      ...prev,
+      isFollowing: nextIsFollowing,
+      followersCount: nextFollowersCount,
+    };
 
     setBusy(true);
     onProfileUpdated(optimistic);
 
     try {
-      if (prev.isFollowing) await profileApi.unfollow(prev.id);
-      else await profileApi.follow(prev.id);
+      if (prev.isFollowing) await profileApi.unfollow(targetId);
+      else await profileApi.follow(targetId);
+
+      try {
+        const latest = await profileApi.getProfile(targetId);
+        onProfileUpdated(latest as ProfileModel);
+      } catch {
+        // 재조회 실패 → 낙관 업데이트 유지
+      }
     } catch (e) {
-      // 실패 롤백
       onProfileUpdated(prev);
       alert(e instanceof Error ? e.message : "팔로우 변경 실패");
     } finally {
@@ -155,66 +184,70 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
     }
   };
 
-
-  const submitQnA = async () => {
-    if (!canAskQnA) return;
-    const trimmed = qnaMessage.trim();
-    if (!trimmed) return;
+  const submitFanLetter = async (message: string) => {
+    if (busy) return;
+    if (!canSendFanLetter) return;
+    if (!targetId) return;
 
     setBusy(true);
     try {
-      // 지금은 목업 처리 유지 (나중에 fanLetter/send로 연결해도 됨)
-      setQnaMessage("");
-      setQnaOpen(false);
-      alert("QnA 전송 완료(목업)");
+      await profileApi.sendFanLetter(targetId, message);
+      alert("팬레터 전송 완료");
+      setFanLetterOpen(false);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "팬레터 전송 실패");
     } finally {
       setBusy(false);
     }
   };
 
   const openEdit = () => {
-    setDraftName(profile.name);
-    setDraftImageUrl(profile.imageUrl ?? "");
-    setDraftBio(profile.bio ?? "");
-    setDraftGenre(isArtist ? ((profile as ArtistProfile).genre ?? "") : "");
-
-    const currentFeatured = clampFeaturedIds(profile, 3);
-    setDraftFeaturedBadgeIds(currentFeatured);
-    setFeatured(currentFeatured);
-
     setEditOpen(true);
     setManageOpen(false);
+    setFeatured(initialFeaturedIds);
   };
 
-  // ✅ 저장: 로컬 state 반영 + 대표뱃지 저장 API(목업은 localStorage) 호출
-  const saveEdit = async () => {
-    const nextFeatured = Array.from(new Set(draftFeaturedBadgeIds)).slice(0, 3);
+  const saveProfileFromModal = async (payload: UpdateMyProfilePatch, nextFeaturedIds: string[]) => {
+    if (!isOwner) return false;
+    if (busy) return false;
 
-    const next: ProfileModel = isArtist
-      ? ({
-          ...(profile as ArtistProfile),
-          name: draftName.trim() || profile.name,
-          imageUrl: draftImageUrl.trim() || null,
-          bio: draftBio,
-          genre: draftGenre,
-          featuredBadgeIds: nextFeatured,
-        } satisfies ArtistProfile)
-      : ({
-          ...(profile as UserProfile),
-          name: draftName.trim() || profile.name,
-          imageUrl: draftImageUrl.trim() || null,
-          bio: draftBio,
-          featuredBadgeIds: nextFeatured,
-        } satisfies UserProfile);
-
+    const prev = profile;
     setBusy(true);
+
     try {
-      onProfileUpdated(next);
-      await profileApi.updateFeaturedBadges(next.role, next.id, nextFeatured); // ✅ 추가
-      setPickerOpen(false);
-      setEditOpen(false);
+      const optimisticProfile: ProfileModel = { ...prev } as ProfileModel;
+
+      if (payload.nickname) {
+        optimisticProfile.name = payload.nickname;
+        if (optimisticProfile.role === "USER") {
+          (optimisticProfile as UserProfile).nickname = payload.nickname;
+        }
+      }
+
+      // ✅ 모달에서 선택한 File은 미리보기용 objectUrl 사용
+      if (payload.image && payload.image instanceof File) {
+        const imageUrl = URL.createObjectURL(payload.image);
+        optimisticProfile.imageUrl = imageUrl;
+      }
+
+      optimisticProfile.featuredBadgeIds = nextFeaturedIds;
+
+      onProfileUpdated(optimisticProfile);
+
+      await profileApi.updateMyProfile(profile.role, payload);
+      const target = targetId;
+      await profileApi.updateFeaturedBadges(profile.role, target, nextFeaturedIds);
+
+      try {
+        const latest = await profileApi.getMyProfile();
+        onProfileUpdated({ ...(latest as ProfileModel), featuredBadgeIds: nextFeaturedIds } as ProfileModel);
+      } catch {}
+
+      return true;
     } catch (e) {
+      onProfileUpdated(prev);
       alert(e instanceof Error ? e.message : "프로필 저장 실패");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -245,7 +278,12 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
 
             <div className="profileBadges">
               {featuredBadges.map((b) => (
-                <span key={b.id} className="profileBadge">
+                <span
+                  key={b.id}
+                  className="profileBadge"
+                  style={{ display: "inline-flex", gap: 6, alignItems: "center" }}
+                >
+                  <img src={badgeImageSrc(b.id)} alt="" style={{ width: 16, height: 16, objectFit: "contain" }} />
                   {b.label}
                 </span>
               ))}
@@ -259,23 +297,9 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
             <span>팔로잉 {profile.followingsCount}</span>
           </div>
 
-          <div className="profileBio">
-            {profile.bio ? (
-              <span>{profile.bio}</span>
-            ) : isOwner ? (
-              <span className="profileBioPlaceholder">소개글을 추가해보세요.</span>
-            ) : (
-              <span className="profileBioPlaceholder">소개글이 없습니다.</span>
-            )}
-          </div>
-
           <div className="profileActionRow">
             {isOwner ? (
               <>
-                <button className="profileBtn" onClick={openEdit} type="button">
-                  편집
-                </button>
-
                 <button
                   ref={manageBtnRef}
                   className="profileBtn"
@@ -289,12 +313,7 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
                 </button>
 
                 {manageOpen && (
-                  <div
-                    id="profile-manage-menu"
-                    ref={menuRef}
-                    className="profileMenu"
-                    role="menu"
-                  >
+                  <div id="profile-manage-menu" ref={menuRef} className="profileMenu" role="menu">
                     <button
                       ref={firstMenuItemRef}
                       className="profileMenuItem"
@@ -305,12 +324,7 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
                       프로필 편집
                     </button>
 
-                    <button
-                      className="profileMenuItem"
-                      onClick={doLogout}
-                      role="menuitem"
-                      type="button"
-                    >
+                    <button className="profileMenuItem" onClick={doLogout} role="menuitem" type="button">
                       로그아웃
                     </button>
 
@@ -327,22 +341,13 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
               </>
             ) : (
               <>
-                <button
-                  className="profileBtn"
-                  disabled={busy}
-                  onClick={toggleFollow}
-                  type="button"
-                >
+                <button className="profileBtn" disabled={busy} onClick={toggleFollow} type="button">
                   {profile.isFollowing ? "언팔로우" : "팔로우"}
                 </button>
 
-                {canAskQnA && (
-                  <button
-                    className="profileBtn"
-                    onClick={() => setQnaOpen(true)}
-                    type="button"
-                  >
-                    QnA
+                {canSendFanLetter && (
+                  <button className="profileBtn" onClick={() => setFanLetterOpen(true)} type="button">
+                    팬레터
                   </button>
                 )}
               </>
@@ -351,176 +356,23 @@ export default function ProfileHeader({ profile, isOwner, onProfileUpdated }: Pr
         </div>
       </div>
 
-      {/* QnA Panel */}
-      {qnaOpen && canAskQnA && (
-        <div className="profileQnaPanel">
-          <div className="profileQnaHeader">
-            <strong>QnA 남기기</strong>
-            <button
-              className="profileTextBtn"
-              onClick={() => setQnaOpen(false)}
-              type="button"
-            >
-              닫기
-            </button>
-          </div>
+      <FanLetterSendModal
+        open={fanLetterOpen}
+        sending={busy}
+        artistName={profile.name}
+        onClose={() => setFanLetterOpen(false)}
+        onSend={submitFanLetter}
+      />
 
-          <textarea
-            className="profileTextarea"
-            value={qnaMessage}
-            onChange={(e) => setQnaMessage(e.target.value)}
-            rows={4}
-            placeholder="예: 작품 제작 과정이 궁금해요."
-          />
-
-          <div className="profileQnaActions">
-            <button
-              className="profileBtn"
-              onClick={() => setQnaOpen(false)}
-              type="button"
-            >
-              취소
-            </button>
-            <button
-              className="profileBtn"
-              disabled={busy || !qnaMessage.trim()}
-              onClick={submitQnA}
-              type="button"
-            >
-              보내기
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Modal */}
-      {editOpen && (
-        <div className="profileModalOverlay" role="dialog" aria-modal="true">
-          <div className="profileModal">
-            <div className="profileModalHeader">
-              <strong>프로필 편집</strong>
-              <button
-                className="profileTextBtn"
-                onClick={() => {
-                  setPickerOpen(false);
-                  setEditOpen(false);
-                }}
-                type="button"
-              >
-                닫기
-              </button>
-            </div>
-
-            <div className="profileForm">
-              <label className="profileLabel">
-                이름(활동명/닉네임)
-                <input
-                  className="profileInput"
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                />
-              </label>
-
-              <label className="profileLabel">
-                프로필 이미지 URL(목업)
-                <input
-                  className="profileInput"
-                  value={draftImageUrl}
-                  onChange={(e) => setDraftImageUrl(e.target.value)}
-                />
-              </label>
-
-              {isArtist && (
-                <label className="profileLabel">
-                  장르
-                  <input
-                    className="profileInput"
-                    value={draftGenre}
-                    onChange={(e) => setDraftGenre(e.target.value)}
-                  />
-                </label>
-              )}
-
-              <label className="profileLabel">
-                소개글
-                <textarea
-                  className="profileTextarea"
-                  value={draftBio}
-                  onChange={(e) => setDraftBio(e.target.value)}
-                  rows={4}
-                />
-              </label>
-
-              {/* Badge Picker */}
-              <div className="profileLabel">
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: "8px",
-                  }}
-                >
-                  <span>대표 뱃지 (최대 3개)</span>
-                  <button
-                    type="button"
-                    className="profileTextBtn"
-                    onClick={() => setPickerOpen(true)}
-                    style={{ fontSize: "0.85rem", color: "#C8A97E" }}
-                  >
-                    선택하기 &gt;
-                  </button>
-                </div>
-
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                  {draftBadgeObjects.length > 0 ? (
-                    draftBadgeObjects.map((b) => (
-                      <span
-                        key={b.id}
-                        style={{
-                          padding: "4px 10px",
-                          background: "rgba(255,255,255,0.1)",
-                          borderRadius: "12px",
-                          fontSize: "0.8rem",
-                          color: "#eee",
-                        }}
-                      >
-                        {b.label}
-                      </span>
-                    ))
-                  ) : (
-                    <span style={{ fontSize: "0.8rem", color: "#666" }}>
-                      선택된 뱃지가 없습니다.
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="profileModalActions">
-              <button
-                className="profileBtn"
-                onClick={() => {
-                  setPickerOpen(false);
-                  setEditOpen(false);
-                }}
-                type="button"
-              >
-                취소
-              </button>
-              <button className="profileBtn" disabled={busy} onClick={saveEdit} type="button">
-                저장
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* BadgePicker */}
-      <BadgePicker
-        open={pickerOpen}
-        onClose={() => setPickerOpen(false)}
-        earnedIds={earnedBadges.map((b) => b.id)}
+      <ProfileEditModal
+        open={editOpen}
+        busy={busy}
+        profile={profile}
+        isArtist={isArtist}
+        earnedBadges={earnedBadges}
+        initialFeaturedIds={initialFeaturedIds}
+        onRequestClose={() => setEditOpen(false)}
+        onSave={saveProfileFromModal}
       />
     </section>
   );

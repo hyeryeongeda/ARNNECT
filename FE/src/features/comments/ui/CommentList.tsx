@@ -1,0 +1,32 @@
+// FE/src/features/comments/ui/CommentList.tsx
+import type { Comment, CommentHandlers, ProfilePathFn } from "../model/types";
+import { CommentItem } from "./CommentItem";
+
+type Props = CommentHandlers & {
+  comments: Comment[];
+  profilePath: ProfilePathFn;
+};
+
+export function CommentList({ comments, onDelete, onUpdate, onAddReply, profilePath }: Props) {
+  const rootComments = comments.filter((c) => c.parentId === null);
+
+  return (
+    <ul className="comment-list-ul">
+      {rootComments.length > 0 ? (
+        rootComments.map((comment) => (
+          <CommentItem
+            key={comment.id}
+            comment={comment}
+            allComments={comments}
+            onDelete={onDelete}
+            onUpdate={onUpdate}
+            onAddReply={onAddReply}
+            profilePath={profilePath}
+          />
+        ))
+      ) : (
+        <li className="comment-empty">Be the first to share your thoughts.</li>
+      )}
+    </ul>
+  );
+}

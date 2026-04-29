@@ -1,8 +1,26 @@
 // FE/src/features/tickets/qrDownload.ts
-
 export async function downloadSvgAsPng(svgEl: SVGSVGElement, filename: string) {
-  const svgData = new XMLSerializer().serializeToString(svgEl);
+  const blob = await svgToPngBlob(svgEl, 1024, 48);
+  const url = URL.createObjectURL(blob);
 
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename.endsWith(".png") ? filename : `${filename}.png`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  URL.revokeObjectURL(url);
+}
+
+export async function svgToPngFile(svgEl: SVGSVGElement, filename: string) {
+  const blob = await svgToPngBlob(svgEl, 1024, 48);
+  const name = filename.endsWith(".png") ? filename : `${filename}.png`;
+  return new File([blob], name, { type: "image/png" });
+}
+
+export async function svgToPngBlob(svgEl: SVGSVGElement, size = 1024, pad = 48): Promise<Blob> {
+  const svgData = new XMLSerializer().serializeToString(svgEl);
   const svgBlob = new Blob([svgData], { type: "image/svg+xml;charset=utf-8" });
   const url = URL.createObjectURL(svgBlob);
 
@@ -16,7 +34,6 @@ export async function downloadSvgAsPng(svgEl: SVGSVGElement, filename: string) {
   });
 
   const canvas = document.createElement("canvas");
-  const size = 1024; // 다운로드 해상도
   canvas.width = size;
   canvas.height = size;
 
@@ -27,32 +44,14 @@ export async function downloadSvgAsPng(svgEl: SVGSVGElement, filename: string) {
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, size, size);
 
-  // QR 그리기 (여백 조금)
-  const pad = 48;
+  // QR 그리기
   ctx.drawImage(img, pad, pad, size - pad * 2, size - pad * 2);
 
   URL.revokeObjectURL(url);
 
-  const pngUrl = canvas.toDataURL("image/png");
-  const a = document.createElement("a");
-  a.href = pngUrl;
-  a.download = filename.endsWith(".png") ? filename : `${filename}.png`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
+  const blob: Blob = await new Promise((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG Blob 생성 실패"))), "image/png");
+  });
 
-// ✅ [추가] SVG를 data:image/svg+xml;base64,... 형태로 변환 (서버에 base64만 저장할 때 사용)
-function base64EncodeUnicode(str: string) {
-  return btoa(
-    encodeURIComponent(str).replace(/%([0-9A-F]{2})/g, (_, p1) =>
-      String.fromCharCode(parseInt(p1, 16))
-    )
-  );
-}
-
-export function svgToDataUrl(svgEl: SVGSVGElement) {
-  const xml = new XMLSerializer().serializeToString(svgEl);
-  const svg64 = base64EncodeUnicode(xml);
-  return `data:image/svg+xml;base64,${svg64}`;
+  return blob;
 }

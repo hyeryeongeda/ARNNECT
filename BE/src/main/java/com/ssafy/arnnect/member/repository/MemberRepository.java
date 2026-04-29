@@ -1,12 +1,11 @@
 package com.ssafy.arnnect.member.repository;
 
-import com.ssafy.arnnect.member.application.dto.response.MemberInfoResponse;
+import com.ssafy.arnnect.member.domain.entity.MemberInfo;
 import com.ssafy.arnnect.member.domain.entity.Member;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import java.util.List;
 import java.util.Optional;
 
 public interface MemberRepository extends JpaRepository<Member, Long> {
@@ -24,8 +23,8 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
             v.genre_name,
             v.debut_year,
             v.sns_page,
-            v.origin_profile_image_name,
-            v.saved_profile_image_name,
+            v.origin_profile_image_name as origin_profile_name,
+            v.saved_profile_image_name as saved_profile_name,
             v.introduction,
             v.affiliation,
             v.followers,
@@ -39,5 +38,5 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
         FROM member_profile_view v
         WHERE v.member_uuid = :memberUuid
         """, nativeQuery = true)
-    MemberInfoResponse findMemberInfo(@Param("memberUuid") String targetUuid, @Param("viewerId") long myId);
+    MemberInfo findMemberInfo(@Param("memberUuid") String targetUuid, @Param("viewerId") long myId);
 }

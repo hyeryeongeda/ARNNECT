@@ -2,13 +2,9 @@ package com.ssafy.arnnect.artwork.presentation.controller;
 
 import com.ssafy.arnnect.artwork.application.dto.request.CreateArtworkRequest;
 import com.ssafy.arnnect.artwork.application.dto.request.UpdateArtworkRequest;
-import com.ssafy.arnnect.artwork.application.dto.response.ArtworkResponse;
-import com.ssafy.arnnect.artwork.application.dto.response.DetailArtworkResponse;
-import com.ssafy.arnnect.artwork.application.dto.response.FieldResponse;
-import com.ssafy.arnnect.artwork.application.dto.response.GenreResponse;
+import com.ssafy.arnnect.artwork.application.dto.response.*;
+import com.ssafy.arnnect.artwork.domain.entity.ArtworkDetail;
 import com.ssafy.arnnect.artwork.application.service.ArtworkService;
-import com.ssafy.arnnect.common.exception.BusinessException;
-import com.ssafy.arnnect.common.exception.ErrorCode;
 import com.ssafy.arnnect.security.SecurityUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -45,18 +41,25 @@ public class ArtworkController {
     }
 
     @GetMapping("{artworkId}")
-    public ResponseEntity<DetailArtworkResponse> getDetailArtwork(@PathVariable Long artworkId){
-        return ResponseEntity.ok(service.getDetailArtwork(artworkId));
+    public ResponseEntity<ArtworkDetailResponse> getDetailArtwork(@PathVariable Long artworkId){
+        String memberUuid = SecurityUtil.getCurrentMemberUuid();
+        return ResponseEntity.ok(service.getDetailArtwork(memberUuid, artworkId));
     }
 
     @GetMapping("/feed")
     public ResponseEntity<List<ArtworkResponse>> getArtworkList(){
-        return ResponseEntity.ok(service.getArtworkList());
+        String memberUuid = SecurityUtil.getCurrentMemberUuid();
+        return ResponseEntity.ok(service.getArtworkList(memberUuid));
     }
 
     @GetMapping()
     public ResponseEntity<List<ArtworkResponse>> getArtworkListOfArtist(@RequestParam String artist){
         return ResponseEntity.ok(service.getArtworkListOfArtist(artist));
+    }
+
+    @GetMapping("/new")
+    public ResponseEntity<List<NewArtistRepresentativeResponse>> getNewArtist(){
+        return ResponseEntity.ok(service.getNewArtist());
     }
 
     @GetMapping("/field")

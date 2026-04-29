@@ -1,21 +1,15 @@
-// FE/src/pages/lounge/user/CollectBook.tsx
-import { useMemo } from "react";
-import { Link, useNavigate } from "react-router-dom";
+// FE/src/pages/lounge/user/collectbook/CollectBook.tsx
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useNavigate } from "react-router-dom";
 import "../../lounge.css";
-
-// ✅ 새 티켓 카드 컴포넌트 + CSS만 사용 (collectbook.css 삭제 가능)
-import TicketCardModern from "./TicketCardModern";
 import "./ticketCardModern.css";
 
-import { getCollectBookItems } from "../../../../features/collectbook/storage";
+import { useAuthStore } from "../../../../features/auth/store";
+import { apiCollectBookList } from "../../../../features/collectbook/api/real";
+import type { CollectBookResponse } from "../../../../features/tickets/api/realTickets";
 
-const STUB_COLORS = ["#8FB2D9", "#E9A9B0", "#D7C08A", "#9FD3C7", "#B7A6F6"];
-
-function pickColor(key: string) {
-  let h = 0;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return STUB_COLORS[h % STUB_COLORS.length];
-}
+import { http } from "../../../../shared/api/http";
+import { resolveMediaUrl } from "../../../../features/tickets/resolveTicketMedia";
 
 function formatDateRange(start?: string, end?: string) {
   const s = start?.trim() || "-";
@@ -23,37 +17,122 @@ function formatDateRange(start?: string, end?: string) {
   return `${s} – ${e}`;
 }
 
+function formatKST(iso?: string) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("ko-KR", { timeZone: "Asia/Seoul" });
+}
+
+/**
+ * ✅ TicketCardModern(HeroImage) 패턴 그대로:
+ * - resolveMediaUrl로 /src prefix 포함 정규화
+ * - <img> 실패 시 Authorization 포함 blob 재시도
+ */
+function AuthedImage({
+  src,
+  alt,
+  className,
+  style,
+}: {
+  src?: string;
+  alt: string;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  const resolved = useMemo(() => resolveMediaUrl(src), [src]);
+
+  const [displaySrc, setDisplaySrc] = useState<string>("");
+  const [triedBlob, setTriedBlob] = useState(false);
+  const blobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setDisplaySrc(resolved);
+    setTriedBlob(false);
+
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current);
+      blobUrlRef.current = null;
+    }
+
+    return () => {
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current);
+        blobUrlRef.current = null;
+      }
+    };
+  }, [resolved]);
+
+  if (!resolved || !displaySrc) return null;
+
+  // resolved가 상대경로면 같은 오리진으로 강제(axios baseURL 영향 제거)
+  const requestUrl = /^https?:\/\//i.test(resolved) ? resolved : `${window.location.origin}${resolved}`;
+
+  return (
+    <img
+      className={className}
+      src={displaySrc}
+      alt={alt}
+      style={style}
+      onError={async () => {
+        if (triedBlob) {
+          setDisplaySrc("");
+          return;
+        }
+        try {
+          setTriedBlob(true);
+          const res = await http.get(requestUrl, { responseType: "blob" });
+          const objUrl = URL.createObjectURL(res.data);
+          blobUrlRef.current = objUrl;
+          setDisplaySrc(objUrl);
+        } catch {
+          setDisplaySrc("");
+        }
+      }}
+    />
+  );
+}
+
 export default function CollectBook() {
   const nav = useNavigate();
-  const items = useMemo(() => getCollectBookItems(), []);
-  // TODO(BE 연동):
-  // 현재는 localStorage에서 동기적으로 목록을 읽음(getCollectBookItems()).
-  // 백엔드 연동 시에는 아래처럼 "비동기 목록 조회"로 교체해야 함.
-  //
-  // 1) api/collectbook.ts 추가 (권장)
-  //    - listCollectBookItems(): GET /api/v1/collectbook  (예시)
-  //    - DTO(snake_case) → FE 모델(camelCase) 변환은 api 레이어에서 처리
-  //
-  // 2) 이 컴포넌트는 useMemo([]) 대신 useEffect + useState로 교체
-  //    - const [items, setItems] = useState<CollectBookItem[]>([])
-  //    - useEffect(() => { listCollectBookItems().then(setItems).catch(...) }, [])
-  //
-  // 3) 주의: 지금은 items를 최초 1회만 읽어서,
-  //    scan 후 뒤로 오거나 삭제/수정해도 목록이 자동 갱신되지 않을 수 있음.
-  //    (mock 유지하더라도 location 변경 시 재로딩하거나 state로 들고 가는 게 안정적)
 
+  const ownerUuid = useAuthStore((s) => s.user?.memberUuid ?? "");
+  const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
+
+  const [items, setItems] = useState<CollectBookResponse[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const canLoad = useMemo(() => isLoggedIn && !!ownerUuid, [isLoggedIn, ownerUuid]);
+
+  useEffect(() => {
+    if (!canLoad) return;
+
+    let alive = true;
+
+    (async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const list = await apiCollectBookList(ownerUuid);
+        if (!alive) return;
+        setItems(Array.isArray(list) ? list : []);
+      } catch (e: any) {
+        if (!alive) return;
+        setError(e?.message ?? "콜렉트북을 불러오지 못했습니다.");
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, [canLoad, ownerUuid]);
 
   return (
     <main className="loungePage">
       <section className="loungeWrap">
-        <div className="loungeSubTop">
-          <h1 className="loungeSubTitle">컬렉트북</h1>
-          <Link className="loungeBackLink" to="/lounge">
-            ← 라운지로
-          </Link>
-        </div>
-
-        {/* ✅ collectbook.css 없이 인라인으로 정리 */}
         <div style={{ display: "flex", justifyContent: "flex-end", margin: "10px 0 14px" }}>
           <button
             type="button"
@@ -71,31 +150,100 @@ export default function CollectBook() {
           </button>
         </div>
 
-        {items.length === 0 ? (
+        {!isLoggedIn || !ownerUuid ? (
+          <div className="loungeSubPanel">
+            <p className="loungeSubHint">로그인 후 이용해주세요.</p>
+          </div>
+        ) : loading ? (
+          <div className="loungeSubPanel">
+            <p className="loungeSubHint">불러오는 중...</p>
+          </div>
+        ) : error ? (
+          <div className="loungeSubPanel">
+            <p className="loungeSubHint">{error}</p>
+          </div>
+        ) : items.length === 0 ? (
           <div className="loungeSubPanel">
             <p className="loungeSubHint">아직 등록된 티켓이 없습니다. “티켓 스캔”으로 추가해보세요.</p>
           </div>
         ) : (
-          <div style={{ display: "grid", gap: 14 }}>
-            {items.map((it) => (
-              <TicketCardModern
-                key={it.id}
-                title={(it.exhibition?.title ?? "EXHIBITION").toUpperCase()}
-                // NOTE(임시):
-                // TicketCardModern이 좌측 스텁에 ticketCode를 표시하는 구조라
-                // 지금은 관람일(visitedAt)을 ticketCode 자리에 넣어 표시하고 있음.
-                // TODO: TicketCardModern props를 leftStampValue 같은 이름으로 분리하는 게 정석.
-                ticketCode={it.visitedAt}
-                dateRangeText={formatDateRange(it.exhibition?.startDate, it.exhibition?.endDate)}
-                priceText="TARIF : -"
-                stubColor={pickColor(it.ticketCode || it.id)} // 색은 원래 티켓코드 기준 유지
-                heroImageUrl={it.exhibition?.posterUrl}
-                metaLeft={it.exhibition?.place ?? "—"}
-                metaRight={it.visibility === "public" ? "PUBLIC" : "PRIVATE"}
-                onClick={() => nav(`/lounge/collectbook/${it.id}`)}
-              />
+          <div
+            style={{
+              display: "grid",
+              gap: 14,
+              gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+              alignItems: "start",
+            }}
+          >
+            {items.map((it, idx) => {
+              const createdAt = (it as any).createdAt as string | undefined;
+              const ticketImgRaw =
+                (it as any).ticketImageUrl ?? (it as any).ticketImageName ?? (it as any).ticketImage ?? "";
 
-            ))}
+              // ✅ 상세에서 정확히 하나 고르도록 at=createdAt 넘김 (중복 ticketCode 대응)
+              const toDetail = `/lounge/collectbook/${encodeURIComponent(it.ticketCode)}${
+                createdAt ? `?at=${encodeURIComponent(createdAt)}` : ""
+              }`;
+
+              return (
+                <button
+                  key={`${it.ticketCode}_${createdAt ?? idx}`} // ✅ 중복 ticketCode 대응
+                  type="button"
+                  onClick={() => nav(toDetail)}
+                  style={{
+                    textAlign: "left",
+                    background: "rgba(255,255,255,0.04)",
+                    border: "1px solid rgba(255,255,255,0.14)",
+                    borderRadius: 14,
+                    padding: 10,
+                    cursor: "pointer",
+                  }}
+                >
+                  {ticketImgRaw ? (
+                    <AuthedImage
+                      src={ticketImgRaw}
+                      alt="ticket"
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        aspectRatio: "16/10",
+                        objectFit: "contain",                
+                        background: "rgba(0,0,0,0.35)",      
+                        borderRadius: 12,
+                        display: "block",
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: "100%",
+                        aspectRatio: "16/10",
+                        borderRadius: 12,
+                        background: "rgba(255,255,255,0.06)",
+                        display: "grid",
+                        placeItems: "center",
+                        color: "rgba(255,255,255,0.65)",
+                        fontSize: 12,
+                      }}
+                    >
+                      NO IMAGE
+                    </div>
+                  )}
+
+                  <div style={{ padding: "10px 4px 2px" }}>
+                    <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>
+                      {(it.title ?? "EXHIBITION").toUpperCase()}
+                    </div>
+                    <div style={{ fontSize: 12, opacity: 0.85 }}>
+                      {formatDateRange(it.startDate, it.endDate)}
+                    </div>
+                    <div style={{ fontSize: 12, opacity: 0.7, marginTop: 6 }}>
+                      RANK : {(it as any).collectRank ?? "-"} · 등록일: {formatKST(createdAt)}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </section>

@@ -5,7 +5,7 @@ import "./lounge.css";
 import { useAuthStore } from "../../features/auth/store";
 
 type Role = "general" | "artist";
-type TabKey = "collectbook" | "taste" | "quiz" | "ticket" | "portfolio" | "fan-letter";
+type TabKey = "collectbook" | "Analysis" | "RemindQuiz" | "ticket" | "portfolio" | "fan-letter";
 type Tab = { key: TabKey; title: string; desc: string; to: string };
 
 function normalizeRole(role: unknown): Role {
@@ -27,18 +27,18 @@ export default function Lounge() {
         ]
       : [
           { key: "collectbook", title: "컬렉트북", desc: "스캔한 티켓/작품 기록", to: "collectbook" },
-          { key: "taste", title: "취향분석", desc: "선호/활동 기반 요약", to: "taste" },
-          { key: "quiz", title: "퀴즈", desc: "작품/작가 기반 퀴즈", to: "quiz" },
+          { key: "Analysis", title: "취향분석", desc: "선호/활동 기반 요약", to: "Analysis" },
+          { key: "RemindQuiz", title: "퀴즈", desc: "작품/작가 기반 퀴즈", to: "RemindQuiz" },
         ];
   }, [role]);
 
   return (
-    <main className="loungePage">
+    <main className={`loungePage ${role === "artist" ? "artist-mode" : ""}`}>
       <section className="loungeWrap">
         <div className="loungeTop">
           <div>
             <h1 className="loungeTitle">Lounge</h1>
-            <p className="loungeDesc">내 기능 허브 (Role Split)</p>
+            {/* <p className="loungeDesc">내 기능 허브 (Role Split)</p> */}
           </div>
           <div className="loungeRoleChip">{role}</div>
         </div>
@@ -48,7 +48,7 @@ export default function Lounge() {
             <NavLink
               key={t.key}
               to={t.to}
-              end
+              // ✅ end 제거: /lounge/ticket/issue에서도 ticket 탭 active 유지
               className={({ isActive }) => `loungeTabBtn ${isActive ? "active" : ""}`}
             >
               <div className="loungeTabTitle">{t.title}</div>
@@ -57,7 +57,6 @@ export default function Lounge() {
           ))}
         </div>
 
-        {/* ✅ B안 핵심: 라운지 내부에서 컨텐츠가 아래에 렌더링 */}
         <Outlet />
       </section>
     </main>

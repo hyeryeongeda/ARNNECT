@@ -1,6 +1,8 @@
+// FE/src/components/layout/Navbar.tsx
 import { useEffect, useMemo, useState, Suspense } from "react";
 import { useNavigate, useLocation, useMatches } from "react-router-dom";
 import { Canvas } from "@react-three/fiber";
+
 import { useAuthStore } from "../../features/auth/store";
 import HoverModel from "../../shared/ui/three/HoverModel";
 import LogoutModal from "../../shared/ui/modals/LogoutModal";
@@ -19,35 +21,54 @@ type MenuItem = {
 export default function Navbar() {
   const [open, setOpen] = useState(false);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  
-  // [추가] 모바일 감지 state
-  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768);
 
   const navigate = useNavigate();
   const location = useLocation();
   const matches = useMatches();
-  const isHome = matches.some((m) => (m.handle as any)?.navVariant === "home");
+
+  const isHome =
+    location.pathname === "/" ||
+    matches.some((m) => (m.handle as any)?.navVariant === "home");
+
+  const isHomeMobile =
+    matches.some((m) => (m.handle as any)?.navVariant === "home-mobile") ||
+    (isHome && isMobile);
+
   const [isTop, setIsTop] = useState(true);
   const [isModalOpen, setModalOpen] = useState(false);
 
   const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
   const logout = useAuthStore((s) => s.logout);
 
-  // [추가] 리사이즈 이벤트 리스너
+  // resize
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  const handleLogoutClick = () => setModalOpen(true);
+  // 라우트 바뀌면 열린 메뉴/hover 상태 정리
+  useEffect(() => {
+    setOpen(false);
+    setHoveredKey(null);
+  }, [location.pathname]);
+
+  const handleLogoutClick = () => {
+    setOpen(false);
+    setHoveredKey(null);
+    setModalOpen(true);
+  };
 
   const handleConfirmLogout = () => {
     logout();
+    setOpen(false);
+    setHoveredKey(null);
     setModalOpen(false);
     navigate("/");
   };
 
+  // esc + body scroll lock
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -56,74 +77,50 @@ export default function Navbar() {
     if (open) {
       document.addEventListener("keydown", onKeyDown);
       document.body.style.overflow = "hidden";
+      document.body.classList.add("nav-menu-open");
     } else {
       document.body.style.overflow = "";
+      document.body.classList.remove("nav-menu-open");
     }
 
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = "";
+      document.body.classList.remove("nav-menu-open");
     };
   }, [open]);
 
+  // home에서만 top transparent 처리
   useEffect(() => {
+    if (isHomeMobile) {
+      setIsTop(false);
+      return;
+    }
+
     if (!isHome) {
       setIsTop(false);
       return;
     }
-    const onScroll = () => {
-      setIsTop(window.scrollY <= 20);
-    };
+
+    const onScroll = () => setIsTop(window.scrollY <= 20);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [isHome]);
+  }, [isHome, isHomeMobile]);
 
-  // [수정] items를 모바일/PC에 따라 다른 순서로 반환
-  const items: MenuItem[] = useMemo(() => {
-    // 1. 공통 메뉴 아이템 정의
-    const menu = {
-      home: { key: "home", label: "Home", path: "/", shape: "knot" },
-      pref: { key: "yourpreference", label: "너의 취향은", path: "/preference", shape: "octahedron" },
-      search: { key: "search", label: "Search", path: "/search", shape: "sphere" },
-      close: { key: "close", label: "", type: "close" },
-      feed: { key: "feed", label: "Feed", path: "/feed", shape: "box" },
-      lounge: { key: "lounge", label: "Lounge", path: "/lounge", shape: "torus" },
-      profile: { key: "profile", label: "Profile", path: "/members/me/feed", shape: "sphere" },
-      auth: { key: "auth", label: "Login/Out", path: "", shape: "knot" },
-    };
-
-    if (isMobile) {
-      // [CASE 1] 모바일 순서 (2열 그리드 기준: Home 옆에 X 버튼)
-      // Home | Close
-      // Pref | Search
-      // ...
-      return [
-        menu.home,
-        menu.close, // 2번째로 이동
-        menu.pref,
-        menu.search,
-        menu.feed,
-        menu.lounge,
-        menu.profile,
-        menu.auth,
-      ] as MenuItem[];
-    }
-
-    // [CASE 2] PC 순서 (4열 그리드 기준: 우측 상단에 X 버튼)
-    // Home | Pref | Search | Close
-    // Feed | Lounge | Profile | Auth
-    return [
-      menu.home,
-      menu.pref,
-      menu.search,
-      menu.close, // 4번째
-      menu.feed,
-      menu.lounge,
-      menu.profile,
-      menu.auth,
-    ] as MenuItem[];
-  }, [isMobile]); // isMobile이 바뀔 때마다 재계산
+  const items: MenuItem[] = useMemo(
+    () => [
+      { key: "home", label: "Home", path: "/", shape: "knot" },
+      { key: "close", label: "", type: "close" },
+      { key: "yourpreference", label: "너의 취향은", path: "/preference", shape: "octahedron" },
+      { key: "search", label: "Search", path: "/search", shape: "sphere" },
+      { key: "feed", label: "Feed", path: "/feed", shape: "box" },
+      { key: "lounge", label: "Lounge", path: "/lounge", shape: "torus" },
+      { key: "profile", label: "Profile", path: "/members/me/feed", shape: "sphere" },
+      { key: "auth", label: "Login/Out", path: "", shape: "knot" },
+    ],
+    [],
+  );
 
   const handleItemClick = (item: MenuItem) => {
     if (item.type === "close") {
@@ -136,6 +133,8 @@ export default function Navbar() {
         navigate("/login", { state: { from: location.pathname } });
         setOpen(false);
       } else {
+        setOpen(false);
+        setHoveredKey(null);
         handleLogoutClick();
       }
       return;
@@ -149,23 +148,23 @@ export default function Navbar() {
 
   const headerClassName = [
     "nav",
-    isHome ? "nav--home" : "nav--solid",
-    isHome && isTop ? "nav--transparent" : "nav--elevated",
+    (isHome && !isHomeMobile) ? "nav--home" : "nav--solid",
+    (isHome && !isHomeMobile && isTop) ? "nav--transparent" : "nav--elevated",
   ]
     .filter(Boolean)
     .join(" ");
 
-  // 홈 화면이면서 모바일일 때는 헤더 숨김 (HomeMobile 자체 헤더 사용)
-  const shouldHideHeader = isHome && isMobile;
+  const shouldHideHeader = false;
 
   return (
     <>
-      <header 
-        className={headerClassName}
-        style={shouldHideHeader ? { display: "none" } : undefined}
-      >
+      <header className={headerClassName} style={shouldHideHeader ? { display: "none" } : undefined}>
         <div className="navInner">
-          <button className="navBrand" type="button" onClick={() => navigate("/")}>
+          <button
+            className="navBrand"
+            type="button"
+            onClick={() => navigate(isLoggedIn ? "/hall" : "/")}
+          >
             ARNNECT
           </button>
 
@@ -184,45 +183,44 @@ export default function Navbar() {
       </header>
 
       <div className={`refMenu ${open ? "open" : ""}`} aria-hidden={!open}>
-        <div className="refMenuGrid">
-          {items.map((it) => (
-            <button
-              key={it.key}
-              type="button"
-              className="refCell"
-              onClick={() => handleItemClick(it)}
-              onMouseEnter={() => setHoveredKey(it.key)}
-              onMouseLeave={() => setHoveredKey(null)}
-            >
-              {it.type === "close" ? (
-                <div className="refCellClose" aria-label="Close Menu" />
-              ) : (
-                <>
-                  <span className="refLabel">
-                    {it.key === "auth" ? (isLoggedIn ? "LOGOUT" : "LOGIN") : it.label}
-                  </span>
+        {/* ✅ 스크롤 가능 컨테이너 추가 */}
+        <div className="refMenuScrollContainer">
+          <div className="refMenuGrid">
+            {items.map((it) => (
+              <button
+                key={it.key}
+                type="button"
+                className="refCell"
+                onClick={() => handleItemClick(it)}
+                onMouseEnter={() => setHoveredKey(it.key)}
+                onMouseLeave={() => setHoveredKey(null)}
+              >
+                {it.type === "close" ? (
+                  <div className="refCellClose" aria-label="Close Menu" />
+                ) : (
+                  <>
+                    <span className="refLabel">
+                      {it.key === "auth" ? (isLoggedIn ? "logout" : "LOGIN") : it.label}
+                    </span>
 
-                  {hoveredKey === it.key && (
-                    <div className="ref3DWrapper">
-                      <Canvas camera={{ position: [0, 0, 5], fov: 50 }}>
-                        <Suspense fallback={null}>
-                          <HoverModel color="#ffffff" shape={it.shape} />
-                        </Suspense>
-                      </Canvas>
-                    </div>
-                  )}
-                </>
-              )}
-            </button>
-          ))}
+                    {!isMobile && hoveredKey === it.key && (
+                      <div className="ref3DWrapper">
+                        <Canvas camera={{ position: [0, 0, 5], fov: 50 }}>
+                          <Suspense fallback={null}>
+                            <HoverModel color="#ffffff" shape={it.shape} />
+                          </Suspense>
+                        </Canvas>
+                      </div>
+                    )}
+                  </>
+                )}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <LogoutModal
-        isOpen={isModalOpen}
-        onClose={() => setModalOpen(false)}
-        onConfirm={handleConfirmLogout}
-      />
+      <LogoutModal isOpen={isModalOpen} onClose={() => setModalOpen(false)} onConfirm={handleConfirmLogout} />
     </>
   );
 }

@@ -1,0 +1,213 @@
+/* FE/src/pages/reviews/reviewdetail.css */
+/* fonts loaded globally via global.css */
+
+.review-detail-page {
+  background-color: #050505;
+  color: #fff;
+  font-family: var(--font-stack);
+  width: 100%;
+  min-height: 100vh;
+}
+
+.review-detail-container {
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0 20px 140px;
+}
+
+.review-detail-loading {
+  padding: 120px 0;
+  text-align: center;
+  opacity: 0.7;
+  font-weight: 300;
+}
+
+/* header */
+.rd-header {
+  position: relative;
+  z-index: 20;
+  padding-top: 44px;
+  padding-bottom: 28px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+  display: flex;
+  gap: 24px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.rd-title-block { min-width: 0; }
+
+.rd-title {
+  font-family: "MuseumClassic", serif;
+  font-size: clamp(2.0rem, 4.8vw, 3.6rem);
+  font-weight: 400;
+  margin: 0 0 14px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  text-shadow: 0 20px 40px rgba(0,0,0,0.8);
+}
+
+.rd-meta, .rd-submeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  opacity: 0.75;
+  font-size: 0.92rem;
+}
+
+.rd-submeta { margin-top: 8px; opacity: 0.7; }
+
+.rd-dot { opacity: 0.45; }
+
+.rd-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: rgba(255,255,255,0.92);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: none;
+  transition: color 0.25s ease, opacity 0.25s ease;
+  max-width: 100%;
+}
+
+.rd-link:hover {
+  color: #C8A97E;
+  opacity: 1;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rd-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.rd-btn {
+  background: transparent;
+  border: 1px solid rgba(255,255,255,0.18);
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.25s ease;
+  font-size: 0.9rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  user-select: none;
+}
+
+.rd-btn:hover {
+  background: rgba(255,255,255,0.08);
+  border-color: rgba(255,255,255,0.45);
+}
+
+.rd-btn:active { transform: translateY(1px); }
+
+.rd-btn.danger {
+  border-color: rgba(255,95,95,0.55);
+  color: #ff5f5f;
+}
+
+.rd-btn.danger:hover {
+  background: rgba(255,95,95,0.1);
+  border-color: rgba(255,95,95,0.9);
+}
+
+/* hero image */
+.rd-image {
+  position: relative;
+  z-index: 5;
+  min-height: min(80vh, 700px);
+  display: grid;
+  place-items: center;
+  padding: 34px 0 10px;
+  background: radial-gradient(circle at center, #1a1a1a 0%, #050505 90%);
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,0.05);
+  box-shadow: 0 40px 80px rgba(0,0,0,0.7);
+}
+
+.rd-image-img {
+  max-height: 72vh;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  filter: grayscale(20%);
+  transition: transform 0.6s ease, filter 0.6s ease;
+}
+
+.rd-image:hover .rd-image-img {
+  transform: scale(1.01);
+  filter: grayscale(0%);
+}
+
+.rd-image-fallback {
+  width: 100%;
+  min-height: 52vh;
+  display: grid;
+  place-items: center;
+  background: rgba(0,0,0,0.35);
+  color: rgba(255,255,255,0.65);
+  font-weight: 300;
+  border: 1px solid rgba(255,255,255,0.08);
+}
+
+/* body */
+.rd-body {
+  position: relative;
+  z-index: 10;
+  padding: 60px 24px 90px;
+  background: #050505;
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+
+.rd-content {
+  font-size: 1.05rem;
+  line-height: 1.85;
+  color: rgba(255,255,255,0.86);
+  font-weight: 300;
+  margin: 0 0 26px;
+}
+
+.rd-tags {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rd-tag {
+  padding: 6px 14px;
+  background: rgba(255,255,255,0.03);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 999px;
+  font-size: 0.82rem;
+  color: rgba(255,255,255,0.6);
+}
+
+@media (max-width: 768px) {
+  .review-detail-container { padding: 0 16px 110px; }
+
+  .rd-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+    padding-top: 30px;
+  }
+
+  .rd-actions { width: 100%; justify-content: flex-start; }
+
+  .rd-image { min-height: 60vh; padding: 22px 0 10px; }
+
+  .rd-body { padding: 50px 16px 70px; }
+}

@@ -1,0 +1,274 @@
+.card {
+  margin: auto;
+  width: min(300px, 100%);
+  background-color: #fefefe;
+  border-radius: 1rem;
+  padding: 0.5rem;
+  color: #141417;
+  font-family: var(--font-stack, 'MuseumClassic', 'Pretendard', -apple-system, sans-serif);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
+}
+.card__hero {
+  background-color: #e2e4fe;
+  border-radius: 0.5rem 0.5rem 0 0;
+  padding: 1.5rem;
+  font-size: 0.875rem;
+}
+.card__hero .card__job-title {
+  margin: 2rem 0;
+  font-size: 2rem;
+  font-weight: 600;
+  padding-right: 2rem;
+}
+.card__hero-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 1rem;
+  font-weight: 700;
+}
+.card__footer {
+  display: flex;
+  justify-content: flex-start;
+  align-items: start;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  padding: 0.75rem;
+  row-gap: 1rem;
+  font-weight: 700;
+  font-size: 0.875rem;
+}
+@media (min-width: 340px) {
+  .card__footer {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+}
+.card__job-summary {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  gap: 0.75rem;
+}
+.card__btn {
+  width: 100%;
+  font-weight: 600;
+  border: none;
+  display: block;
+  cursor: pointer;
+  text-align: center;
+  padding: 0.6rem 1.4rem;
+  border-radius: 0.75rem;
+  background-color: #141417;
+  color: #fff;
+  font-size: 0.9rem;
+  font-family: inherit;
+  letter-spacing: 0.02em;
+  transition: all 0.2s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+@media (min-width: 340px) {
+  .card__btn {
+    width: max-content;
+  }
+}
+
+.card__btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.25);
+  background-color: #2a2a2f;
+}
+
+.card__btn:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.card__btn.danger {
+  background-color: #dc2626;
+}
+
+.card__btn.danger:hover {
+  background-color: #ef4444;
+}
+
+.card__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15) !important;
+}
+
+.card__body {
+    padding: 1rem;
+}
+
+.card__row {
+    margin-bottom: 1rem;
+}
+
+.card__label {
+    display: block;
+    margin-bottom: 0.5rem;
+    font-weight: 600;
+    color: #333;
+}
+
+.card__input, .card__textarea {
+    width: 100%;
+    padding: 0.75rem;
+    border: 1px solid #ccc;
+    border-radius: 0.5rem;
+    font-size: 1rem;
+    color: #333;
+    background-color: #fff;
+    box-sizing: border-box;
+}
+
+.card__textarea {
+    resize: vertical;
+    min-height: 120px;
+}
+
+.card-page {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 120px 20px;
+    font-family: var(--font-stack, 'MuseumClassic', 'Pretendard', -apple-system, sans-serif);
+}
+
+.card__close-btn {
+    background: transparent;
+    border: none;
+    font-size: 1.5rem;
+    cursor: pointer;
+}
+
+/* Fan Letter Page */
+.fanletterPage {
+    padding: 20px 24px 40px;
+    font-family: var(--font-stack, 'MuseumClassic', 'Pretendard', -apple-system, sans-serif);
+}
+
+.fanletterHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.fanletterTitle {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 700;
+    color: #ffffff;
+    letter-spacing: 0.02em;
+}
+
+.filters {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.filterBtn {
+    padding: 8px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.filterBtn:hover,
+.filterBtn.active {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.36);
+}
+
+/* Fan Letter List */
+.fanletter-card-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 1.2rem;
+}
+
+.fanletter-card {
+    width: 100%;
+    max-width: none;
+}
+
+.fanletter-card.answered .card__hero {
+    background-color: #e2f2fe;
+}
+
+
+.fanletter-artwork-name {
+    margin-top: 1rem;
+    font-weight: 600;
+}
+
+.fanletter-question {
+    white-space: pre-wrap;
+    margin-bottom: 1rem;
+}
+
+.fanletter-answer {
+    border-top: 1px solid #eee;
+    padding-top: 1rem;
+    margin-top: 1rem;
+}
+
+.fanletter-answer-label {
+    font-weight: 600;
+    margin-bottom: 0.5rem;
+    color: #333;
+}
+
+.fanletter-answer-text {
+    white-space: pre-wrap;
+    color: #555;
+}
+
+.fanletter-badge {
+    background-color: #10b981;
+    color: white;
+    padding: 0.4rem 0.75rem;
+    border-radius: 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3);
+}
+
+@media (max-width: 560px) {
+    .fanletterPage {
+        padding: 16px 14px 28px;
+    }
+
+    .fanletterHeader {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .fanletterTitle {
+        font-size: 22px;
+    }
+
+    .fanletter-card-list {
+        grid-template-columns: 1fr;
+        gap: 1rem;
+    }
+
+    .card {
+        width: 100%;
+    }
+}
